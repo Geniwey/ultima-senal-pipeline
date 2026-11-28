@@ -40,51 +40,44 @@ BANCO_PLANOS = {
     "pista_lluvia": "Low angle shot of wet dark airport runway centerlines reflecting distant amber lights in dense night fog, dark vignette at bottom edge, smooth wet asphalt",
     "turbina": "Close-up exterior shot of commercial jet engine fan blades illuminated by subtle blue and amber night lights in mist, smooth unmarked metallic cowling",
     "mar_tormenta": "Dramatic low-angle close-up of a commercial airliner wingtip slicing into dark turbulent Pacific ocean waves at night sending white sea spray into the air, storm lighting",
-    "barco_rescate": "Night maritime search vessel silhouette with a white searchlight beam scanning dark rough ocean waves under rain and fog, completely unmarked plain dark hull",
+    "barco_rescate": "High-angle night aerial documentary shot of powerful white searchlight beams from a rescue helicopter scanning dark rough Pacific ocean waves through rain and fog, dramatic moody lighting",
     "caja_negra": "Underwater spotlight illuminating a plain smooth bright orange rectangular flight data recorder box resting on dark sandy seabed, completely unmarked painted metal surface",
     "hangar": "Wide side-angle cinematic shot of a commercial Boeing 757 parked inside a dimly lit maintenance hangar at night under overhead floodlights, smooth unmarked white and blue fuselage",
     "avion_frontal": "Dramatic low-angle three-quarter view of an unmarked commercial airliner climbing into dark stormy night clouds, landing lights glowing, smooth clean fuselage",
     "torre_noche": "Exterior shot of an airport air traffic control tower at night surrounded by dense mist with glowing green radar room windows, moody cinematic lighting",
 }
 
+PLANOS_POR_ACTO = {
+    1: ["cinta_puerto", "cabina_pilotos", "pista_lluvia", "turbina", "hangar", "torre_noche", "avion_frontal"],
+    2: ["cabina_pilotos", "ala_nubes", "turbina", "avion_frontal", "torre_noche", "cinta_puerto"],
+    3: ["barco_rescate", "caja_negra", "hangar", "cinta_puerto", "torre_noche", "avion_frontal"],
+}
+
 ROTULOS_POR_ACTO = {
-    1: {  # Escenas 0..10: Preparación en tierra y salida a pista
+    1: {
         "cinta_puerto": ["CINTA SOBRE PUERTOS ESTÁTICOS", "3 SENSORES BLOQUEADOS"],
         "cabina_pilotos": ["INSTRUMENTOS SIN REFERENCIA", "REVISIÓN PREVUELO OMITIDA"],
         "pista_lluvia": ["DESPEGUE 00:40 AM LIMA", "PISTA BAJO NIEBLA DENSA"],
         "turbina": ["BOEING 757-200 N52AW", "PREPARACIÓN EN AEROPUERTO"],
-        "ala_nubes": ["RUTA LIMA A SANTIAGO", "NOCHE CERRADA EN LIMA"],
-        "hangar": ["MANTENIMIENTO EN HANGAR", "INSPECCIÓN VISUAL INCOMPLETA"],
+        "hangar": ["MANTENIMIENTO EN HANGAR", "INSPECCIÓN VISUAL OMITIDA"],
         "avion_frontal": ["SALIDA NOCTURNA EN PERÚ", "VUELO AEROPERÚ 603"],
         "torre_noche": ["TORRE DE CONTROL LIMA", "AUTORIZACIÓN DE DESPEGUE"],
-        "mar_tormenta": ["RUTA SOBRE EL PACÍFICO", "SIN REFERENCIA VISUAL"],
-        "barco_rescate": ["COSTA DEL PACÍFICO PERUANO", "NOCHE DE NIEBLA DENSA"],
-        "caja_negra": ["SENSORES DE PRESIÓN SELLADOS", "DATOS ERRÓNEOS EN ORIGEN"],
     },
-    2: {  # Escenas 11..24: Emergencia en vuelo, radar engañado e impacto
+    2: {
         "cinta_puerto": ["PUERTOS ESTÁTICOS SELLADOS", "PRESIÓN ATMOSFÉRICA BLOQUEADA"],
-        "cabina_pilotos": ["ALARMAS CONTRADICTORIAS", "ALTÍMETRO Y VELOCÍMETRO FALLAN", "EMERGENCIA EN CABINA"],
-        "pista_lluvia": ["REGRESO DE EMERGENCIA", "APROXIMACIÓN A CIEGAS"],
+        "cabina_pilotos": ["ALTÍMETRO Y VELOCÍMETRO FALLAN", "EMERGENCIA EN CABINA", "PILOTO AUTOMÁTICO CONFUNDIDO"],
         "turbina": ["ASCENSO SOBRE EL PACÍFICO", "PÉRDIDA DE VELOCIDAD REAL"],
-        "ala_nubes": ["VUELO CIEGO EN TORMENTA", "SIN REFERENCIA VISUAL"],
-        "mar_tormenta": ["01:11 AM IMPACTO EN EL MAR", "FRENTE A LA COSTA DE LIMA", "DESCENSO SIN CONTROL"],
-        "barco_rescate": ["ALERTA EN EL PACÍFICO", "BÚSQUEDA DE EMERGENCIA"],
-        "caja_negra": ["REGISTRO DE VUELO FDR", "ALTITUD REAL EN DESCENSO"],
-        "hangar": ["FALLO DE INSTRUMENTACIÓN", "LECTURAS IMPOSIBLES"],
-        "avion_frontal": ["31 MINUTOS DE VUELO CIEGO", "TRAYECTORIA ERRÓNEA"],
+        "ala_nubes": ["VUELO CIEGO EN TORMENTA", "DESCENSO SIN REFERENCIA", "SIN VISIBILIDAD EXTERIOR"],
+        "mar_tormenta": ["01:11 AM IMPACTO EN EL MAR", "FRENTE A LA COSTA DE LIMA"],
+        "avion_frontal": ["31 MINUTOS DE VUELO CIEGO", "TRAYECTORIA ERRÓNEA", "CAÍDA HACIA EL OCÉANO"],
         "torre_noche": ["RADAR DE LIMA ENGAÑADO", "VECTORES DE REGRESO", "9700 PIES FALSOS"],
     },
-    3: {  # Escenas 25..33: Rescate, caja negra, investigación CIAA y normas OACI
+    3: {
         "cinta_puerto": ["CINTA PROHIBIDA TRAS EL CASO", "CAUSA OFICIAL DEL ACCIDENTE"],
-        "cabina_pilotos": ["LECCIÓN DE SEGURIDAD AÉREA", "PROTOCOLOS DE CABINA"],
-        "pista_lluvia": ["VERIFICACIÓN ANTES DEL RODAJE", "CONTROLES OBLIGATORIOS"],
-        "turbina": ["INFORME TÉCNICO FINAL", "REVISIÓN DE AERONAVES"],
-        "ala_nubes": ["70 VIDAS PERDIDAS", "SIN SOBREVIVIENTES"],
-        "mar_tormenta": ["ZONA DEL IMPACTO EN EL MAR", "RESTOS EN EL PACÍFICO"],
         "barco_rescate": ["BÚSQUEDA MARÍTIMA NOCTURNA", "OPERATIVO DE RESCATE"],
         "caja_negra": ["CAJA NEGRA RECUPERADA", "DATOS DEL REGISTRADOR FDR"],
         "hangar": ["INVESTIGACIÓN OFICIAL CIAA", "DOBLE INSPECCIÓN PREVUELO"],
-        "avion_frontal": ["NORMAS REFORZADAS OACI", "70 PERSONAS A BORDO"],
+        "avion_frontal": ["NORMAS REFORZADAS OACI", "70 VIDAS PERDIDAS"],
         "torre_noche": ["CONTROL AÉREO EN ALERTA", "REGISTRO RADAR ANALIZADO"],
     },
 }
@@ -100,8 +93,8 @@ CORRECCIONES = {
     r"la izquierda del ala": "el ala izquierda",
     r"\bla ala\b": "el ala",
     r"\b9\.700\b": "9700",
-    r"\b12:40\b": "00:40",
-    r"\b2:58\b": "00:58",
+    r"\b(00|12):40(\s*(AM|de la mañana|de la madrugada))?\b": "cero cuarenta de la madrugada",
+    r"\b(00|12|2):58(\s*(AM|de la mañana|de la madrugada))?\b": "cero cincuenta y ocho de la madrugada",
     r"\btubos?\s+pitot\b": "puertos estáticos",
     r"\bpitot\b": "puerto estático",
 }
@@ -134,41 +127,59 @@ def _acto_de_escena(idx: int) -> int:
     return 3
 
 
-def _asignar_plano_semantico(esc: dict, idx: int) -> str:
-    txt = f"{esc.get('texto_narracion', '')} {esc.get('texto_pantalla', '')}".lower()
+def _asignar_plano_acto(esc: dict, idx: int) -> str:
     acto = _acto_de_escena(idx)
-    reglas = [
-        (("cinta", "puerto", "estático", "sensor", "lavado", "operario", "cubierta", "bander", "adhesiv"), "cinta_puerto"),
-        (("impact", "golpea el mar", "superficie del océano", "hunden"), "mar_tormenta"),
-        (("caja negra", "grabadora", "registrador", "fdr"), "caja_negra"),
-        (("rescate", "barco", "búsqueda", "escombros"), "barco_rescate"),
-        (("cabina", "piloto", "tripulación", "alarma", "altímetro", "velocímetro", "stick"), "cabina_pilotos"),
-        (("torre", "radar", "controlador", "vectores", "transpondedor"), "torre_noche"),
-        (("pista", "despeg", "jorge chávez", "niebla"), "pista_lluvia"),
-        (("ciaa", "investig", "informe", "hangar", "inspección", "verificación", "oaci", "manual"), "hangar"),
-        (("turbina", "motor", "boeing 757"), "turbina"),
-        (("nubes", "ala", "tormenta", "ruta"), "ala_nubes"),
-    ]
+    permitidos = PLANOS_POR_ACTO[acto]
+    txt = f"{esc.get('texto_narracion', '')} {esc.get('texto_pantalla', '')}".lower()
+
+    if acto == 1:
+        reglas = [
+            (("cinta", "puerto", "estático", "sensor", "adhesiv", "cubierta"), "cinta_puerto"),
+            (("pista", "despeg", "rodaje", "niebla"), "pista_lluvia"),
+            (("hangar", "mantenimiento", "manual", "inspección", "verificación"), "hangar"),
+            (("torre", "control"), "torre_noche"),
+            (("turbina", "motor"), "turbina"),
+            (("cabina", "instrumento", "piloto"), "cabina_pilotos"),
+        ]
+    elif acto == 2:
+        reglas = [
+            (("cinta", "puerto", "estático", "sensor"), "cinta_puerto"),
+            (("torre", "radar", "controlador", "vectores", "transpondedor", "9700"), "torre_noche"),
+            (("cabina", "piloto", "alarma", "altímetro", "velocímetro", "automático"), "cabina_pilotos"),
+            (("ala", "nubes", "tormenta", "niebla", "oscilaciones"), "ala_nubes"),
+            (("turbina", "motor", "ascenso"), "turbina"),
+        ]
+    else:
+        reglas = [
+            (("cinta", "prohib", "camuflada", "bander", "cubierta"), "cinta_puerto"),
+            (("caja negra", "grabadora", "registrador", "fdr", "buzos"), "caja_negra"),
+            (("rescate", "barco", "búsqueda", "escombros", "sitio"), "barco_rescate"),
+            (("ciaa", "investig", "informe", "inspección", "verificación"), "hangar"),
+            (("torre", "control", "radar"), "torre_noche"),
+        ]
+
     for claves, destino in reglas:
-        if any(k in txt for k in claves):
-            if destino == "caja_negra" and acto < 3:
-                return "cabina_pilotos"
+        if any(k in txt for k in claves) and destino in permitidos:
             return destino
     plano_llm = str(esc.get("plano", "")).strip().lower()
-    if plano_llm in BANCO_PLANOS and not (plano_llm == "caja_negra" and acto < 3):
+    if plano_llm in permitidos:
         return plano_llm
-    permitidos = [p for p in BANCO_PLANOS if p != "caja_negra" or acto == 3]
     return permitidos[idx % len(permitidos)]
 
 
-def _elegir_rotulo_contextual(idx: int, plano: str, rotulos_globales: set) -> str:
+def _elegir_rotulo_unico(idx: int, plano: str, rotulos_globales: set) -> str:
     acto = _acto_de_escena(idx)
-    opciones = ROTULOS_POR_ACTO[acto][plano]
+    opciones = ROTULOS_POR_ACTO[acto].get(plano, ["VUELO AEROPERÚ 603"])
     for cand in opciones:
         if cand not in rotulos_globales:
             rotulos_globales.add(cand)
             return cand
-    return opciones[idx % len(opciones)]
+    for p_alt, lista in ROTULOS_POR_ACTO[acto].items():
+        for cand in lista:
+            if cand not in rotulos_globales:
+                rotulos_globales.add(cand)
+                return cand
+    return f"{opciones[0]} · {idx + 1}"
 
 
 def _validar_escenas(escenas_brutas: list) -> list:
@@ -192,19 +203,17 @@ def _validar_escenas(escenas_brutas: list) -> list:
 
     for idx, esc in enumerate(filtradas):
         acto = _acto_de_escena(idx)
-        plano = _asignar_plano_semantico(esc, idx)
-        max_uso = 3 if plano == "cinta_puerto" else (2 if plano == "hangar" else 3)
-        if uso_planos[plano] >= max_uso or plano == plano_ant:
-            cands = sorted([p for p in BANCO_PLANOS if p != "caja_negra" or acto == 3], key=lambda p: uso_planos[p])
-            for c in cands:
-                lim_c = 2 if c == "hangar" else 3
-                if c != plano_ant and uso_planos[c] < lim_c:
+        permitidos = PLANOS_POR_ACTO[acto]
+        plano = _asignar_plano_acto(esc, idx)
+        if uso_planos[plano] >= 3 or plano == plano_ant:
+            for c in sorted(permitidos, key=lambda p: uso_planos[p]):
+                if c != plano_ant:
                     plano = c
                     break
 
         uso_planos[plano] += 1
         plano_ant = plano
-        rot = _elegir_rotulo_contextual(idx, plano, rotulos_globales)
+        rot = _elegir_rotulo_unico(idx, plano, rotulos_globales)
         esc.update({
             "texto_pantalla": rot,
             "tipo": "imagen",
@@ -212,14 +221,22 @@ def _validar_escenas(escenas_brutas: list) -> list:
             "prompt_imagen": BANCO_PLANOS[plano],
         })
 
-    for pos, rot_cinta in [(4, "CINTA SOBRE PUERTOS ESTÁTICOS"), (10, "3 SENSORES BLOQUEADOS"), (29, "CINTA PROHIBIDA TRAS EL CASO")]:
+    # Anclas narrativas exactas: cinta en Acto 1/2/3 e impacto en el mar ÚNICAMENTE en escena 24 (01:11 AM)
+    anclas = [
+        (1, "cinta_puerto", "CINTA SOBRE PUERTOS ESTÁTICOS"),
+        (4, "cinta_puerto", "3 SENSORES BLOQUEADOS"),
+        (10, "cinta_puerto", "PUERTOS ESTÁTICOS SELLADOS"),
+        (24, "mar_tormenta", "01:11 AM IMPACTO EN EL MAR"),
+        (29, "cinta_puerto", "CINTA PROHIBIDA TRAS EL CASO"),
+    ]
+    for pos, pl, rot_fijo in anclas:
         if pos < len(filtradas):
-            rotulos_globales.add(rot_cinta)
+            rotulos_globales.add(rot_fijo)
             filtradas[pos].update({
                 "tipo": "imagen",
-                "plano": "cinta_puerto",
-                "prompt_imagen": BANCO_PLANOS["cinta_puerto"],
-                "texto_pantalla": rot_cinta,
+                "plano": pl,
+                "prompt_imagen": BANCO_PLANOS[pl],
+                "texto_pantalla": rot_fijo,
             })
 
     total = len(filtradas)
@@ -244,15 +261,15 @@ def _validar_escenas(escenas_brutas: list) -> list:
         actual = filtradas[i]["plano"]
         if actual != "grafico" and actual == filtradas[i - 1]["plano"]:
             siguiente = filtradas[i + 1]["plano"] if i + 1 < len(filtradas) else ""
-            acto_i = _acto_de_escena(i)
-            for cand in sorted([p for p in BANCO_PLANOS if p != "caja_negra" or acto_i == 3], key=lambda p: conteo_final[p]):
+            permitidos_i = PLANOS_POR_ACTO[_acto_de_escena(i)]
+            for cand in sorted(permitidos_i, key=lambda p: conteo_final[p]):
                 if cand != actual and cand != siguiente:
                     conteo_final[actual] -= 1
                     conteo_final[cand] += 1
                     filtradas[i].update({
                         "plano": cand,
                         "prompt_imagen": BANCO_PLANOS[cand],
-                        "texto_pantalla": _elegir_rotulo_contextual(i, cand, rotulos_globales),
+                        "texto_pantalla": _elegir_rotulo_unico(i, cand, rotulos_globales),
                     })
                     break
 
@@ -287,9 +304,9 @@ def generar_guion(tema: str) -> dict:
     cliente = Groq(api_key=api_key)
     ficha = _cargar_ficha()
     sys_prompt = (
-        f"Director documental de aviación. Escribe un guion de exactamente 34 escenas (16 a 22 palabras por escena) basado SOLO en esta ficha (los puertos estáticos están en el fuselaje izquierdo, NO en el ala; horas exactas 00:40 AM y 00:58 AM):\n"
+        f"Director documental de aviación. Escribe un guion de exactamente 34 escenas (16 a 22 palabras por escena) basado SOLO en esta ficha (los puertos estáticos están en el fuselaje izquierdo, NO en el ala):\n"
         f"{json.dumps(ficha, ensure_ascii=False)}\n"
-        f"Bloques: 1-3 clímax 01:10 AM; 4-10 cinta en puertos estáticos del fuselaje; 11-18 despegue 00:40 AM y emergencia; 19-24 9700 pies falsos a las 00:58 AM e impacto 01:11 AM; 25-31 rescate, caja negra e informe CIAA; 32-34 normas OACI y pregunta final.\n"
+        f"Bloques: 1-3 clímax 01:10 AM; 4-10 cinta en puertos estáticos del fuselaje; 11-18 despegue 00:40 AM y emergencia; 19-24 9700 pies falsos a las 00:58 AM; escena 25 impacto 01:11 AM; 26-31 rescate, caja negra e informe CIAA; 32-34 normas OACI y pregunta final.\n"
         f"Devuelve SOLO JSON con: titulo_video, descripcion_youtube, tags_youtube, comentario_fijado, escenas:[{{texto_narracion, texto_pantalla, plano}}]."
     )
     msgs = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": f"Tema: {tema}"}]
