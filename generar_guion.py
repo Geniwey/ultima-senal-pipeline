@@ -40,7 +40,7 @@ BANCO_PLANOS = {
     "pista_lluvia": "Low angle shot of wet dark airport runway centerlines reflecting distant amber lights in dense night fog, dark vignette at bottom edge, smooth wet asphalt",
     "turbina": "Close-up exterior shot of commercial jet engine fan blades illuminated by subtle blue and amber night lights in mist, smooth unmarked metallic cowling",
     "mar_tormenta": "Dramatic low-angle close-up of a commercial airliner wingtip slicing into dark turbulent Pacific ocean waves at night sending white sea spray into the air, storm lighting",
-    "barco_rescate": "High-angle night aerial documentary shot of powerful white searchlight beams from a rescue helicopter scanning dark rough Pacific ocean waves through rain and fog, dramatic moody lighting",
+    "barco_rescate": "Night aerial view of bright white searchlight beams scanning dark stormy ocean waves from above in rain and fog, dark blue cinematic documentary lighting",
     "caja_negra": "Underwater spotlight illuminating a plain smooth bright orange rectangular flight data recorder box resting on dark sandy seabed, completely unmarked painted metal surface",
     "hangar": "Wide side-angle cinematic shot of a commercial Boeing 757 parked inside a dimly lit maintenance hangar at night under overhead floodlights, smooth unmarked white and blue fuselage",
     "avion_frontal": "Dramatic low-angle three-quarter view of an unmarked commercial airliner climbing into dark stormy night clouds, landing lights glowing, smooth clean fuselage",
@@ -55,30 +55,30 @@ PLANOS_POR_ACTO = {
 
 ROTULOS_POR_ACTO = {
     1: {
-        "cinta_puerto": ["CINTA SOBRE PUERTOS ESTÁTICOS", "3 SENSORES BLOQUEADOS"],
-        "cabina_pilotos": ["INSTRUMENTOS SIN REFERENCIA", "REVISIÓN PREVUELO OMITIDA"],
-        "pista_lluvia": ["DESPEGUE 00:40 AM LIMA", "PISTA BAJO NIEBLA DENSA"],
-        "turbina": ["BOEING 757-200 N52AW", "PREPARACIÓN EN AEROPUERTO"],
-        "hangar": ["MANTENIMIENTO EN HANGAR", "INSPECCIÓN VISUAL OMITIDA"],
-        "avion_frontal": ["SALIDA NOCTURNA EN PERÚ", "VUELO AEROPERÚ 603"],
-        "torre_noche": ["TORRE DE CONTROL LIMA", "AUTORIZACIÓN DE DESPEGUE"],
+        "cinta_puerto": ["CINTA SOBRE PUERTOS ESTÁTICOS", "3 SENSORES BLOQUEADOS", "CINTA PLATEADA EN FUSELAJE"],
+        "cabina_pilotos": ["INSTRUMENTOS SIN REFERENCIA", "REVISIÓN PREVUELO OMITIDA", "SENSORES SIN VERIFICAR"],
+        "pista_lluvia": ["DESPEGUE 00:40 AM LIMA", "PISTA BAJO NIEBLA DENSA", "RODAJE NOCTURNO EN PERÚ"],
+        "turbina": ["BOEING 757-200 N52AW", "MOTORES LISTOS EN LIMA", "PREPARACIÓN NOCTURNA"],
+        "hangar": ["MANTENIMIENTO EN HANGAR", "INSPECCIÓN VISUAL OMITIDA", "TURNO DE LIMPIEZA NOCTURNO"],
+        "avion_frontal": ["SALIDA NOCTURNA EN PERÚ", "VUELO AEROPERÚ 603", "RUTA LIMA A SANTIAGO"],
+        "torre_noche": ["TORRE DE CONTROL LIMA", "AUTORIZACIÓN DE DESPEGUE", "CONTROL AÉREO NOCTURNO"],
     },
     2: {
-        "cinta_puerto": ["PUERTOS ESTÁTICOS SELLADOS", "PRESIÓN ATMOSFÉRICA BLOQUEADA"],
-        "cabina_pilotos": ["ALTÍMETRO Y VELOCÍMETRO FALLAN", "EMERGENCIA EN CABINA", "PILOTO AUTOMÁTICO CONFUNDIDO"],
-        "turbina": ["ASCENSO SOBRE EL PACÍFICO", "PÉRDIDA DE VELOCIDAD REAL"],
-        "ala_nubes": ["VUELO CIEGO EN TORMENTA", "DESCENSO SIN REFERENCIA", "SIN VISIBILIDAD EXTERIOR"],
+        "cinta_puerto": ["PUERTOS ESTÁTICOS SELLADOS", "PRESIÓN ATMOSFÉRICA BLOQUEADA", "SENSORES SIN LECTURA REAL"],
+        "cabina_pilotos": ["ALTÍMETRO Y VELOCÍMETRO FALLAN", "EMERGENCIA EN CABINA", "PILOTO AUTOMÁTICO CONFUNDIDO", "LECTURAS CONTRADICTORIAS"],
+        "turbina": ["ASCENSO SOBRE EL PACÍFICO", "PÉRDIDA DE VELOCIDAD REAL", "POTENCIA DE DESPEGUE"],
+        "ala_nubes": ["VUELO CIEGO EN TORMENTA", "DESCENSO SIN REFERENCIA", "SIN VISIBILIDAD EXTERIOR", "NOCHE CERRADA EN EL PACÍFICO"],
         "mar_tormenta": ["01:11 AM IMPACTO EN EL MAR", "FRENTE A LA COSTA DE LIMA"],
-        "avion_frontal": ["31 MINUTOS DE VUELO CIEGO", "TRAYECTORIA ERRÓNEA", "CAÍDA HACIA EL OCÉANO"],
-        "torre_noche": ["RADAR DE LIMA ENGAÑADO", "VECTORES DE REGRESO", "9700 PIES FALSOS"],
+        "avion_frontal": ["31 MINUTOS DE VUELO CIEGO", "TRAYECTORIA ERRÓNEA", "VUELO SIN REFERENCIA"],
+        "torre_noche": ["RADAR DE LIMA ENGAÑADO", "VECTORES DE REGRESO", "9700 PIES FALSOS EN PANTALLA"],
     },
     3: {
-        "cinta_puerto": ["CINTA PROHIBIDA TRAS EL CASO", "CAUSA OFICIAL DEL ACCIDENTE"],
-        "barco_rescate": ["BÚSQUEDA MARÍTIMA NOCTURNA", "OPERATIVO DE RESCATE"],
-        "caja_negra": ["CAJA NEGRA RECUPERADA", "DATOS DEL REGISTRADOR FDR"],
-        "hangar": ["INVESTIGACIÓN OFICIAL CIAA", "DOBLE INSPECCIÓN PREVUELO"],
-        "avion_frontal": ["NORMAS REFORZADAS OACI", "70 VIDAS PERDIDAS"],
-        "torre_noche": ["CONTROL AÉREO EN ALERTA", "REGISTRO RADAR ANALIZADO"],
+        "cinta_puerto": ["CINTA PROHIBIDA TRAS EL CASO", "CAUSA OFICIAL DEL ACCIDENTE", "CUBIERTAS CON BANDERÍN"],
+        "barco_rescate": ["BÚSQUEDA MARÍTIMA NOCTURNA", "OPERATIVO DE RESCATE", "RASTREO EN EL PACÍFICO"],
+        "caja_negra": ["CAJA NEGRA RECUPERADA", "DATOS DEL REGISTRADOR FDR", "GRABACIONES ANALIZADAS"],
+        "hangar": ["INFORME FINAL DE LA CIAA", "DOBLE INSPECCIÓN PREVUELO", "INVESTIGACIÓN TÉCNICA OFICIAL"],
+        "avion_frontal": ["NORMAS REFORZADAS OACI", "70 VIDAS PERDIDAS", "SEGURIDAD AÉREA REFORZADA"],
+        "torre_noche": ["CONTROL AÉREO EN ALERTA", "REGISTRO RADAR ANALIZADO", "SEÑAL RADAR DOCUMENTADA"],
     },
 }
 
@@ -167,19 +167,18 @@ def _asignar_plano_acto(esc: dict, idx: int) -> str:
     return permitidos[idx % len(permitidos)]
 
 
-def _elegir_rotulo_unico(idx: int, plano: str, rotulos_globales: set) -> str:
+def _elegir_rotulo_propio(idx: int, plano: str, rotulos_globales: set) -> str:
     acto = _acto_de_escena(idx)
-    opciones = ROTULOS_POR_ACTO[acto].get(plano, ["VUELO AEROPERÚ 603"])
-    for cand in opciones:
+    propias = list(ROTULOS_POR_ACTO[acto].get(plano, []))
+    for a_alt in (1, 2, 3):
+        if a_alt != acto and plano in ROTULOS_POR_ACTO[a_alt]:
+            propias.extend(ROTULOS_POR_ACTO[a_alt][plano])
+    for cand in propias:
         if cand not in rotulos_globales:
             rotulos_globales.add(cand)
             return cand
-    for p_alt, lista in ROTULOS_POR_ACTO[acto].items():
-        for cand in lista:
-            if cand not in rotulos_globales:
-                rotulos_globales.add(cand)
-                return cand
-    return f"{opciones[0]} · {idx + 1}"
+    base = propias[0] if propias else "VUELO AEROPERÚ 603"
+    return f"{base} ({idx + 1})"
 
 
 def _validar_escenas(escenas_brutas: list) -> list:
@@ -213,7 +212,7 @@ def _validar_escenas(escenas_brutas: list) -> list:
 
         uso_planos[plano] += 1
         plano_ant = plano
-        rot = _elegir_rotulo_unico(idx, plano, rotulos_globales)
+        rot = _elegir_rotulo_propio(idx, plano, rotulos_globales)
         esc.update({
             "texto_pantalla": rot,
             "tipo": "imagen",
@@ -221,13 +220,19 @@ def _validar_escenas(escenas_brutas: list) -> list:
             "prompt_imagen": BANCO_PLANOS[plano],
         })
 
-    # Anclas narrativas exactas: cinta en Acto 1/2/3 e impacto en el mar ÚNICAMENTE en escena 24 (01:11 AM)
+    # Anclas narrativas y cierre final deterministicos (cero desajustes imagen-rótulo)
     anclas = [
         (1, "cinta_puerto", "CINTA SOBRE PUERTOS ESTÁTICOS"),
         (4, "cinta_puerto", "3 SENSORES BLOQUEADOS"),
         (10, "cinta_puerto", "PUERTOS ESTÁTICOS SELLADOS"),
         (24, "mar_tormenta", "01:11 AM IMPACTO EN EL MAR"),
+        (26, "barco_rescate", "BÚSQUEDA MARÍTIMA NOCTURNA"),
+        (28, "caja_negra", "CAJA NEGRA RECUPERADA"),
         (29, "cinta_puerto", "CINTA PROHIBIDA TRAS EL CASO"),
+        (30, "hangar", "INFORME FINAL DE LA CIAA"),
+        (31, "avion_frontal", "70 VIDAS PERDIDAS"),
+        (32, "torre_noche", "NORMAS REFORZADAS OACI"),
+        (33, "hangar", "DOBLE INSPECCIÓN PREVUELO"),
     ]
     for pos, pl, rot_fijo in anclas:
         if pos < len(filtradas):
@@ -246,7 +251,7 @@ def _validar_escenas(escenas_brutas: list) -> list:
         (max(8, int(total * 0.39)), "INFOGRAFIA:MAPA_RUTA", "DESVÍO HACIA EL PACÍFICO"),
         (max(11, int(total * 0.54)), "INFOGRAFIA:PANEL_ALARMAS", "ALARMAS CONTRADICTORIAS"),
         (max(14, int(total * 0.69)), "INFOGRAFIA:GRAFICA_ALTITUD", "9700 PIES FALSOS EN RADAR"),
-        (max(17, int(total * 0.84)), "INFOGRAFIA:CRONOLOGIA", "31 MINUTOS DE VUELO CIEGO"),
+        (max(17, int(total * 0.84)), "INFOGRAFIA:CRONOLOGIA", "CRONOLOGÍA OFICIAL CIAA"),
     ]
     usadas = set()
     for pos, cod, rot in graficos:
@@ -254,24 +259,30 @@ def _validar_escenas(escenas_brutas: list) -> list:
             pos += 1
         if pos < total:
             usadas.add(pos)
+            rotulos_globales.add(rot)
             filtradas[pos].update({"tipo": "grafico", "plano": "grafico", "prompt_imagen": cod, "texto_pantalla": rot})
 
+    # Barrido final anti-adyacencia + garantia de cero rotulos duplicados
     conteo_final = Counter(e["plano"] for e in filtradas if e["plano"] != "grafico")
-    for i in range(1, len(filtradas)):
-        actual = filtradas[i]["plano"]
-        if actual != "grafico" and actual == filtradas[i - 1]["plano"]:
+    vistos_rot = set()
+    for i, esc in enumerate(filtradas):
+        actual = esc["plano"]
+        if actual != "grafico" and i > 0 and actual == filtradas[i - 1]["plano"]:
             siguiente = filtradas[i + 1]["plano"] if i + 1 < len(filtradas) else ""
             permitidos_i = PLANOS_POR_ACTO[_acto_de_escena(i)]
             for cand in sorted(permitidos_i, key=lambda p: conteo_final[p]):
                 if cand != actual and cand != siguiente:
                     conteo_final[actual] -= 1
                     conteo_final[cand] += 1
-                    filtradas[i].update({
+                    esc.update({
                         "plano": cand,
                         "prompt_imagen": BANCO_PLANOS[cand],
-                        "texto_pantalla": _elegir_rotulo_unico(i, cand, rotulos_globales),
+                        "texto_pantalla": _elegir_rotulo_propio(i, cand, vistos_rot),
                     })
                     break
+        if esc["texto_pantalla"] in vistos_rot and esc["plano"] != "grafico":
+            esc["texto_pantalla"] = _elegir_rotulo_propio(i, esc["plano"], vistos_rot)
+        vistos_rot.add(esc["texto_pantalla"])
 
     return filtradas
 
