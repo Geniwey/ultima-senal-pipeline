@@ -50,7 +50,7 @@ BANCO_PLANOS = {
 PLANOS_POR_ACTO = {
     1: ["cinta_puerto", "cabina_pilotos", "pista_lluvia", "turbina", "hangar", "torre_noche", "avion_frontal"],
     2: ["cabina_pilotos", "ala_nubes", "turbina", "avion_frontal", "torre_noche", "cinta_puerto"],
-    3: ["barco_rescate", "caja_negra", "hangar", "cinta_puerto", "torre_noche", "avion_frontal"],
+    3: ["barco_rescate", "hangar", "cinta_puerto", "torre_noche", "avion_frontal", "cabina_pilotos"],
 }
 
 ROTULOS_POR_ACTO = {
@@ -65,7 +65,7 @@ ROTULOS_POR_ACTO = {
     },
     2: {
         "cinta_puerto": ["PUERTOS ESTÁTICOS SELLADOS", "PRESIÓN ATMOSFÉRICA BLOQUEADA", "SENSORES SIN LECTURA REAL"],
-        "cabina_pilotos": ["ALTÍMETRO Y VELOCÍMETRO FALLAN", "EMERGENCIA EN CABINA", "PILOTO AUTOMÁTICO CONFUNDIDO", "LECTURAS CONTRADICTORIAS"],
+        "cabina_pilotos": ["ALTÍMETRO Y VELOCÍMETRO FALLAN", "EMERGENCIA EN CABINA", "PILOTO AUTOMÁTICO CONFUNDIDO", "FALLO DE INSTRUMENTOS"],
         "turbina": ["ASCENSO SOBRE EL PACÍFICO", "PÉRDIDA DE VELOCIDAD REAL", "POTENCIA DE DESPEGUE"],
         "ala_nubes": ["VUELO CIEGO EN TORMENTA", "DESCENSO SIN REFERENCIA", "SIN VISIBILIDAD EXTERIOR", "NOCHE CERRADA EN EL PACÍFICO"],
         "mar_tormenta": ["01:11 AM IMPACTO EN EL MAR", "FRENTE A LA COSTA DE LIMA"],
@@ -76,9 +76,10 @@ ROTULOS_POR_ACTO = {
         "cinta_puerto": ["CINTA PROHIBIDA TRAS EL CASO", "CAUSA OFICIAL DEL ACCIDENTE", "CUBIERTAS CON BANDERÍN"],
         "barco_rescate": ["BÚSQUEDA MARÍTIMA NOCTURNA", "OPERATIVO DE RESCATE", "RASTREO EN EL PACÍFICO"],
         "caja_negra": ["CAJA NEGRA RECUPERADA", "DATOS DEL REGISTRADOR FDR", "GRABACIONES ANALIZADAS"],
-        "hangar": ["INFORME FINAL DE LA CIAA", "DOBLE INSPECCIÓN PREVUELO", "INVESTIGACIÓN TÉCNICA OFICIAL"],
+        "hangar": ["INFORME FINAL DE LA CIAA", "INVESTIGACIÓN TÉCNICA OFICIAL", "AUDITORÍA DE MANTENIMIENTO"],
         "avion_frontal": ["NORMAS REFORZADAS OACI", "70 VIDAS PERDIDAS", "SEGURIDAD AÉREA REFORZADA"],
         "torre_noche": ["CONTROL AÉREO EN ALERTA", "REGISTRO RADAR ANALIZADO", "SEÑAL RADAR DOCUMENTADA"],
+        "cabina_pilotos": ["DOBLE INSPECCIÓN PREVUELO", "PROTOCOLOS DE CABINA", "LECCIÓN DE SEGURIDAD AÉREA"],
     },
 }
 
@@ -152,7 +153,6 @@ def _asignar_plano_acto(esc: dict, idx: int) -> str:
     else:
         reglas = [
             (("cinta", "prohib", "camuflada", "bander", "cubierta"), "cinta_puerto"),
-            (("caja negra", "grabadora", "registrador", "fdr", "buzos"), "caja_negra"),
             (("rescate", "barco", "búsqueda", "escombros", "sitio"), "barco_rescate"),
             (("ciaa", "investig", "informe", "inspección", "verificación"), "hangar"),
             (("torre", "control", "radar"), "torre_noche"),
@@ -220,22 +220,26 @@ def _validar_escenas(escenas_brutas: list) -> list:
             "prompt_imagen": BANCO_PLANOS[plano],
         })
 
-    # Anclas narrativas y cierre final deterministicos (cero desajustes imagen-rótulo)
+    # Anclas narrativas exactas (ninguna coincide con los 6 gráficos en 3, 8, 13, 18, 23, 27)
     anclas = [
         (1, "cinta_puerto", "CINTA SOBRE PUERTOS ESTÁTICOS"),
         (4, "cinta_puerto", "3 SENSORES BLOQUEADOS"),
-        (10, "cinta_puerto", "PUERTOS ESTÁTICOS SELLADOS"),
+        (10, "pista_lluvia", "DESPEGUE 00:40 AM LIMA"),
+        (15, "cinta_puerto", "PUERTOS ESTÁTICOS SELLADOS"),
         (24, "mar_tormenta", "01:11 AM IMPACTO EN EL MAR"),
-        (26, "barco_rescate", "BÚSQUEDA MARÍTIMA NOCTURNA"),
-        (28, "caja_negra", "CAJA NEGRA RECUPERADA"),
+        (25, "barco_rescate", "BÚSQUEDA MARÍTIMA NOCTURNA"),
+        (26, "caja_negra", "CAJA NEGRA RECUPERADA"),
+        (28, "hangar", "INFORME FINAL DE LA CIAA"),
         (29, "cinta_puerto", "CINTA PROHIBIDA TRAS EL CASO"),
-        (30, "hangar", "INFORME FINAL DE LA CIAA"),
-        (31, "avion_frontal", "70 VIDAS PERDIDAS"),
-        (32, "torre_noche", "NORMAS REFORZADAS OACI"),
-        (33, "hangar", "DOBLE INSPECCIÓN PREVUELO"),
+        (30, "torre_noche", "REGISTRO RADAR ANALIZADO"),
+        (31, "avion_frontal", "NORMAS REFORZADAS OACI"),
+        (32, "cabina_pilotos", "DOBLE INSPECCIÓN PREVUELO"),
+        (33, "avion_frontal", "70 VIDAS PERDIDAS"),
     ]
+    anclas_idx = set()
     for pos, pl, rot_fijo in anclas:
         if pos < len(filtradas):
+            anclas_idx.add(pos)
             rotulos_globales.add(rot_fijo)
             filtradas[pos].update({
                 "tipo": "imagen",
@@ -246,41 +250,44 @@ def _validar_escenas(escenas_brutas: list) -> list:
 
     total = len(filtradas)
     graficos = [
-        (max(2, int(total * 0.09)), "INFOGRAFIA:TARJETA_VUELO", "70 OCUPANTES A BORDO"),
-        (max(5, int(total * 0.24)), "INFOGRAFIA:ESQUEMA_SENSORES", "3 PUERTOS ESTÁTICOS TAPADOS"),
-        (max(8, int(total * 0.39)), "INFOGRAFIA:MAPA_RUTA", "DESVÍO HACIA EL PACÍFICO"),
-        (max(11, int(total * 0.54)), "INFOGRAFIA:PANEL_ALARMAS", "ALARMAS CONTRADICTORIAS"),
-        (max(14, int(total * 0.69)), "INFOGRAFIA:GRAFICA_ALTITUD", "9700 PIES FALSOS EN RADAR"),
-        (max(17, int(total * 0.84)), "INFOGRAFIA:CRONOLOGIA", "CRONOLOGÍA OFICIAL CIAA"),
+        (3, "INFOGRAFIA:TARJETA_VUELO", "70 OCUPANTES A BORDO"),
+        (8, "INFOGRAFIA:ESQUEMA_SENSORES", "3 PUERTOS ESTÁTICOS TAPADOS"),
+        (13, "INFOGRAFIA:MAPA_RUTA", "DESVÍO HACIA EL PACÍFICO"),
+        (18, "INFOGRAFIA:PANEL_ALARMAS", "ALARMAS CONTRADICTORIAS"),
+        (23, "INFOGRAFIA:GRAFICA_ALTITUD", "9700 PIES FALSOS EN RADAR"),
+        (27, "INFOGRAFIA:CRONOLOGIA", "CRONOLOGÍA OFICIAL CIAA"),
     ]
-    usadas = set()
     for pos, cod, rot in graficos:
-        while pos in usadas and pos + 1 < total:
-            pos += 1
         if pos < total:
-            usadas.add(pos)
+            anclas_idx.add(pos)
             rotulos_globales.add(rot)
             filtradas[pos].update({"tipo": "grafico", "plano": "grafico", "prompt_imagen": cod, "texto_pantalla": rot})
 
-    # Barrido final anti-adyacencia + garantia de cero rotulos duplicados
+    # Barrido final anti-adyacencia respetando las escenas ancladas
     conteo_final = Counter(e["plano"] for e in filtradas if e["plano"] != "grafico")
-    vistos_rot = set()
-    for i, esc in enumerate(filtradas):
-        actual = esc["plano"]
-        if actual != "grafico" and i > 0 and actual == filtradas[i - 1]["plano"]:
-            siguiente = filtradas[i + 1]["plano"] if i + 1 < len(filtradas) else ""
-            permitidos_i = PLANOS_POR_ACTO[_acto_de_escena(i)]
-            for cand in sorted(permitidos_i, key=lambda p: conteo_final[p]):
-                if cand != actual and cand != siguiente:
-                    conteo_final[actual] -= 1
+    vistos_rot = {filtradas[k]["texto_pantalla"] for k in anclas_idx if k < len(filtradas)}
+
+    for i in range(1, len(filtradas)):
+        if filtradas[i]["plano"] != "grafico" and filtradas[i]["plano"] == filtradas[i - 1]["plano"]:
+            objetivo = i if i not in anclas_idx else (i - 1 if (i - 1) not in anclas_idx else i)
+            prev_pl = filtradas[objetivo - 1]["plano"] if objetivo > 0 else ""
+            next_pl = filtradas[objetivo + 1]["plano"] if objetivo + 1 < len(filtradas) else ""
+            permitidos_obj = PLANOS_POR_ACTO[_acto_de_escena(objetivo)]
+            for cand in sorted(permitidos_obj, key=lambda p: conteo_final[p]):
+                if cand != prev_pl and cand != next_pl:
+                    conteo_final[filtradas[objetivo]["plano"]] -= 1
                     conteo_final[cand] += 1
-                    esc.update({
+                    filtradas[objetivo].update({
                         "plano": cand,
                         "prompt_imagen": BANCO_PLANOS[cand],
-                        "texto_pantalla": _elegir_rotulo_propio(i, cand, vistos_rot),
+                        "texto_pantalla": _elegir_rotulo_propio(objetivo, cand, vistos_rot),
                     })
                     break
-        if esc["texto_pantalla"] in vistos_rot and esc["plano"] != "grafico":
+
+    for i, esc in enumerate(filtradas):
+        if i in anclas_idx:
+            continue
+        if esc["texto_pantalla"] in vistos_rot:
             esc["texto_pantalla"] = _elegir_rotulo_propio(i, esc["plano"], vistos_rot)
         vistos_rot.add(esc["texto_pantalla"])
 
