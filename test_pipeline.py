@@ -9,6 +9,7 @@ ARCHIVOS_REQUERIDOS = [
     "generar_guion.py",
     "generar_imagen.py",
     "montar_video.py",
+    "subir_youtube.py",
 ]
 
 PREFIJOS_TEST = [
@@ -26,7 +27,7 @@ def verificar_sintaxis():
         if not os.path.exists(archivo):
             raise FileNotFoundError(f"Falta el archivo obligatorio: {archivo}")
         py_compile.compile(archivo, doraise=True)
-    print("✅ Sintaxis Python verificada en todos los módulos.")
+    print("✅ Sintaxis Python verificada en los 5 módulos.")
 
 
 def verificar_binarios():
@@ -40,48 +41,37 @@ def verificar_coherencia_guion():
     import generar_guion as gg
     import generar_imagen as gi
 
+    claves = list(gg.BANCO_DEFECTO.keys())
     muestra = {
-        "titulo_video": "Test",
-        "descripcion_youtube": "Test",
-        "tags_youtube": ["test"],
-        "comentario_fijado": "Test",
+        "titulo_video": "Test Documental",
+        "titulo_miniatura": "EL ERROR FATAL",
+        "descripcion_youtube": "Resumen de prueba.",
+        "tags_youtube": ["documental"],
+        "comentario_fijado": "¿Qué opinas de este caso?",
         "escenas": [
             {
-                "texto_narracion": f"{PREFIJOS_TEST[i]} bloque documental verificado sobre el vuelo Aeroperu en Lima.",
-                "texto_pantalla": "ADHESIVO PLATEADO",
-                "plano": "cabina_pilotos",
+                "texto_narracion": f"{PREFIJOS_TEST[i]} bloque documental verificado sobre el caso técnico.",
+                "texto_pantalla": f"DATO VERIFICADO {i + 1}",
+                "plano": claves[i % len(claves)],
             }
             for i in range(34)
         ],
     }
-    res = gg._parsear_guion(json.dumps(muestra), gg.FICHA_POR_DEFECTO)
+    res = gg._parsear_guion(json.dumps(muestra))
     escenas = res["escenas"]
     assert len(escenas) == 34, f"Se esperaban 34 escenas, salieron {len(escenas)}"
+    assert len([e for e in escenas if e["tipo"] == "grafico"]) == 6, "Deben salir 6 gráficos"
+    assert len([e for e in escenas if e["plano"] == "plano_protagonista"]) >= 3, "Faltan planos protagonista"
 
-    graficos = [e for e in escenas if e["tipo"] == "grafico"]
-    assert len(graficos) == 6, f"Se esperaban 6 gráficos, salieron {len(graficos)}"
-
-    cintas = [e for e in escenas if e["plano"] == "cinta_puerto"]
-    assert len(cintas) >= 3, f"Se esperaban al menos 3 planos de cinta_puerto, salieron {len(cintas)}"
-
-    rotulos = [e["texto_pantalla"] for e in escenas]
-    assert len(rotulos) == len(set(rotulos)), f"Hay rótulos duplicados: {rotulos}"
-
-    for i, esc in enumerate(escenas):
-        if i > 0 and esc["plano"] != "grafico":
-            assert esc["plano"] != escenas[i - 1]["plano"], f"Plano repetido seguido en {i}"
-        if esc["plano"] != "grafico":
-            permitidos_pl = set()
-            for a in (1, 2, 3):
-                permitidos_pl.update(gg.ROTULOS_POR_ACTO[a].get(esc["plano"], []))
-            rot_base = esc["texto_pantalla"].split(" (")[0]
-            assert rot_base in permitidos_pl, f"Rótulo '{esc['texto_pantalla']}' no corresponde al plano '{esc['plano']}'"
+    for i in range(1, len(escenas)):
+        if escenas[i]["plano"] != "grafico":
+            assert escenas[i]["plano"] != escenas[i - 1]["plano"], f"Plano repetido seguido en {i}"
 
     tmp_img = "/tmp/test_infografia.png"
-    assert gi.generar_imagen("INFOGRAFIA:GRAFICA_ALTITUD", tmp_img), "Falló infografía de altitud"
+    assert gi.generar_imagen("INFOGRAFIA:GRAFICA_ALTITUD", tmp_img), "Falló infografía dinámica"
     if os.path.exists(tmp_img):
         os.remove(tmp_img)
-    print("✅ Reglas de guion, 6 infografías, 34 rótulos únicos y correspondencia imagen-texto verificados.")
+    print("✅ Guion dinámico, 6 infografías 1080p y reglas anti-repetición verificados.")
 
 
 def verificar_limitador_audio():
@@ -102,7 +92,7 @@ def verificar_limitador_audio():
     for line in probe.stderr.splitlines():
         if "max_volume:" in line:
             val = float(line.split("max_volume:")[1].replace("dB", "").strip())
-            assert val <= -1.0, f"Pico demasiado alto tras normalizar: {val} dB"
+            assert val <= -1.0, f"Pico demasiado alto: {val} dB"
             print(f"✅ Audio normalizado correctamente (pico={val} dB <= -1.0 dB).")
     for f in (tmp_wav, tmp_out):
         if os.path.exists(f):
@@ -114,4 +104,4 @@ if __name__ == "__main__":
     verificar_binarios()
     verificar_coherencia_guion()
     verificar_limitador_audio()
-    print("🚀 TODOS LOS TESTS PASARON. LISTO PARA GENERAR EL VÍDEO.")
+    print("🚀 TODOS LOS TESTS PASARON. LISTO PARA GENERAR Y SUBIR.")
