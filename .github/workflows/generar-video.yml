@@ -1,12 +1,12 @@
-name: Generar Video Definitivo
+name: Generar y Publicar Video
 
 on:
   workflow_dispatch:
     inputs:
       tema:
-        description: 'Tema del documental'
+        description: 'Título o tema del documental'
         required: true
-        default: 'Aeroperú 603: el vuelo que voló ciego'
+        default: 'Vuelo Helios 522: el avión fantasma que voló sin pilotos'
 
 jobs:
   build:
@@ -27,7 +27,7 @@ jobs:
       - name: Instalar dependencias Python
         run: |
           pip install --upgrade pip
-          pip install groq openai requests pillow numpy matplotlib edge-tts pytesseract
+          pip install groq openai requests pillow numpy matplotlib edge-tts pytesseract google-api-python-client google-auth-oauthlib
 
       - name: Test de integridad antes de ejecutar
         run: python test_pipeline.py
@@ -43,17 +43,23 @@ jobs:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: python pipeline_auto.py "${{ github.event.inputs.tema }}"
 
-      - name: Recopilar archivos finales para descarga
+      - name: Recopilar archivos finales
         run: |
           mkdir -p artefactos_finales
           find . -maxdepth 3 -not -path '*/.*' -not -path './artefactos_finales*' \
             \( -name "*.mp4" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.png" -o -name "*.json" \) \
             ! -name "clip_*.mp4" ! -name "escena_*.png" ! -name "*_cand_*.png" ! -name "*_temp*" \
             -exec cp {} artefactos_finales/ \;
-          echo "=== ARCHIVOS LISTOS PARA DESCARGAR ==="
           ls -lh artefactos_finales/
 
-      - name: Subir artefactos generados
+      - name: Subir video y miniatura a YouTube (Borrador Privado)
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: python subir_youtube.py
+
+      - name: Guardar copia de respaldo en GitHub
         uses: actions/upload-artifact@v4
         with:
           name: video-definitivo-${{ github.run_id }}
