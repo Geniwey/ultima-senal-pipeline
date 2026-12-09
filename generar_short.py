@@ -1,98 +1,502 @@
-import subprocess
 import os
+import re
 import json
+import math
+import subprocess
+from datetime import datetime, timezone
+import requests
+from PIL import Image, ImageDraw, ImageFont
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+
+HISTORIAL_PATH = "shorts_historial.json"
+MAX_SHORTS_POR_VIDEO = 3
+GROQ_API_KEY = os.environ["GROQ_API_KEY"]
 
 
-def generar_short_vertical(info_escenas_path: str, carpeta_imagenes: str, ruta_audio_mezclado: str, ruta_salida_short: str):
-    """
-    Toma los primeros 45-50 segundos del vídeo largo (el gancho en frío), escala el contenido
-    a formato vertical (1080x1920) con fondo borroso cinemático y superpone los subtítulos dinámicos verticales.
-    """
-    os.makedirs(os.path.dirname(os.path.abspath(ruta_salida_short)), exist_ok=True)
-    with open(info_escenas_path, "r", encoding="utf-8") as f:
-        escenas = json.load(f)
+def obtener_cliente_youtube():
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ["YT_REFRESH_TOKEN"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=os.environ["YT_CLIENT_ID"],
+        client_secret=os.environ["YT_CLIENT_SECRET"],
+        scopes=[
+            "https://www.googleapis.com/auth/youtube.upload",
+            "https://www.googleapis.com/auth/youtube.force-ssl",
+        ],
+    )
+    creds.refresh(Request())
+    return build("youtube", "v3", credentials=creds)
 
-    # Seleccionar las escenas del gancho inicial que sumen entre 40 y 55 segundos
-    escenas_short = []
-    duracion_acum = 0.0
-    for e in escenas:
-        if duracion_acum + e["duracion_segundos"] > 55.0 and len(escenas_short) >= 4:
-            break
-        escenas_short.append(e)
-        duracion_acum += e["duracion_segundos"]
 
-    clips_verticales = []
-    carpeta_clips_vert = os.path.join(os.path.dirname(ruta_salida_short), "clips_short_temp")
-    os.makedirs(carpeta_clips_vert, exist_ok=True)
+def cargar_historial():
+    if os.path.exists(HISTORIAL_PATH):
+        with open(HISTORIAL_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {"shorts_publicados": []}
 
-    for i, esc in enumerate(escenas_short):
-        ruta_img = os.path.join(carpeta_imagenes, f"escena_{esc['indice']:02d}.png")
-        ruta_clip_v = os.path.join(carpeta_clips_vert, f"clip_vert_{i:02d}.mp4")
 
-        # Filtro de composición vertical 9:16 (Fondo 1080x1920 desenfocado + Ventana central nítida)
-        filtro_vert = (
-            "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[fondo];"
-            "[0:v]scale=1080:608:force_original_aspect_ratio=decrease[primer_plano];"
-            "[fondo][primer_plano]overlay=x=(W-w)/2:y=(H-h)/2[base]"
+def guardar_historial(historial):
+    with open(HISTORIAL_PATH, "w", encoding="utf-8") as f:
+        json.dump(historial, f, ensure_ascii=False, indent=2)
+
+
+def iso_a_segundos(duracion_iso):
+    match = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", duracion_iso or "")
+    if not match:
+        return 0
+    horas = int(match.group(1) or 0)
+    minutos = int(match.group(2) or 0)
+    segundos = int(match.group(3) or 0)
+    return horas * 3600 + minutos * 60 + segundos
+
+
+def buscar_video_candidato(youtube, historial):
+    canal = youtube.channels().list(part="contentDetails", mine=True).execute()
+    items_canal = canal.get("items", [])
+    if not items_canal:
+        raise RuntimeError("No se encontró ningún canal asociado a las credenciales.")
+
+    uploads_id = items_canal[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    playlist = (
+        youtube.playlistItems()
+        .list(part="snippet,contentDetails", playlistId=uploads_id, maxResults=25)
+        .execute()
+    )
+
+    video_ids = [
+        item["contentDetails"]["videoId"]
+        for item in playlist.get("items", [])
+        if item.get("contentDetails", {}).get("videoId")
+    ]
+    if not video_ids:
+        return None, []
+
+    detalles = (
+        youtube.videos()
+        .list(part="snippet,contentDetails,status", id=",".join(video_ids))
+        .execute()
+    )
+
+    conteo_por_video = {}
+    rangos_usados = {}
+    for entry in historial.get("shorts_publicados", []):
+        vid = entry["source_video_id"]
+        conteo_por_video[vid] = conteo_por_video.get(vid, 0) + 1
+        rangos_usados.setdefault(vid, []).append((entry["start_time"], entry["end_time"]))
+
+    # Prioriza los documentales largos (> 3 min) públicos más recientes que aún tengan < 3 Shorts
+    for v in detalles.get("items", []):
+        estado = v.get("status", {}).get("privacyStatus")
+        duracion = iso_a_segundos(v.get("contentDetails", {}).get("duration"))
+        vid = v["id"]
+        if estado == "public" and duracion >= 180:
+            usados = conteo_por_video.get(vid, 0)
+            if usados < MAX_SHORTS_POR_VIDEO:
+                return {
+                    "id": vid,
+                    "title": v["snippet"]["title"],
+                    "duration": duracion,
+                    "numero_clip": usados + 1,
+                }, rangos_usados.get(vid, [])
+
+    return None, []
+
+
+def descargar_video(video_id, salida_mp4="source_video.mp4"):
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    intentos = [
+        [
+            "yt-dlp",
+            "--extractor-args",
+            "youtube:player_client=ios,android",
+            "-f",
+            "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "--merge-output-format",
+            "mp4",
+            "-o",
+            salida_mp4,
+            url,
+        ],
+        [
+            "yt-dlp",
+            "-f",
+            "best[ext=mp4]/best",
+            "-o",
+            salida_mp4,
+            url,
+        ],
+    ]
+    for cmd in intentos:
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode == 0 and os.path.exists(salida_mp4):
+            return salida_mp4
+    raise RuntimeError(f"No se pudo descargar el vídeo {video_id}: {res.stderr}")
+
+
+def transcribir_con_tiempos(video_mp4):
+    audio_mp3 = "audio_temp.mp3"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            video_mp4,
+            "-vn",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-b:a",
+            "48k",
+            audio_mp3,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    with open(audio_mp3, "rb") as f:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+            files={"file": ("audio.mp3", f, "audio/mpeg")},
+            data={
+                "model": "whisper-large-v3-turbo",
+                "language": "es",
+                "response_format": "verbose_json",
+                "timestamp_granularities[]": ["word", "segment"],
+            },
+            timeout=120,
         )
+    resp.raise_for_status()
+    return resp.json()
 
-        ruta_ass_v = esc.get("ruta_ass_vertical")
-        if ruta_ass_v and os.path.exists(ruta_ass_v):
-            ruta_ass_escapada = os.path.abspath(ruta_ass_v).replace("\\", "/").replace(":", "\\:")
-            filtro_vert += f";[base]subtitles=filename='{ruta_ass_escapada}'[outv]"
-        else:
-            filtro_vert += ";[base]null[outv]"
 
-        cmd = [
-            "ffmpeg", "-y", "-loop", "1", "-i", ruta_img,
-            "-filter_complex", filtro_vert,
-            "-map", "[outv]",
-            "-t", str(esc["duracion_segundos"]),
-            "-r", "30",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            ruta_clip_v,
-        ]
-        subprocess.run(cmd, capture_output=True)
-        clips_verticales.append(ruta_clip_v)
+def elegir_momento_viral(video_info, transcripcion, rangos_usados):
+    segmentos = transcripcion.get("segments", [])
+    lineas = []
+    for s in segmentos:
+        lineas.append(f"[{s['start']:.2f}s - {s['end']:.2f}s] {s['text'].strip()}")
+    guion_con_tiempos = "\n".join(lineas)
 
-    lista_txt = ruta_salida_short + "_lista.txt"
-    with open(lista_txt, "w", encoding="utf-8") as f:
-        for c in clips_verticales:
-            f.write(f"file '{os.path.abspath(c)}'\n")
-
-    video_vert_temp = ruta_salida_short + "_temp.mp4"
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", lista_txt,
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-r", "30",
-            video_vert_temp,
-        ],
-        capture_output=True,
+    enfoque_por_clip = {
+        1: "CLIP 1 (EL GANCHO / MISTERIO): El arranque más magnético o la anomalía inicial que deja al espectador atrapado.",
+        2: "CLIP 2 (CLÍMAX / TENSIÓN MÁXIMA): El momento más crítico en cabina, el fallo fatal o el punto de no retorno.",
+        3: "CLIP 3 (INVESTIGACIÓN / GIRO FINAL): El hallazgo clave de la caja negra o la conclusión impactante.",
+    }
+    enfoque = enfoque_por_clip.get(video_info["numero_clip"], enfoque_por_clip[1])
+    evitar_texto = (
+        ", ".join([f"{a:.1f}s-{b:.1f}s" for a, b in rangos_usados])
+        if rangos_usados
+        else "Ninguno todavía"
     )
 
-    # Cortar el audio exacto correspondiente a esa duración y unir
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-i", video_vert_temp, "-i", ruta_audio_mezclado,
-            "-t", str(duracion_acum),
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-            ruta_salida_short,
-        ],
-        capture_output=True,
+    prompt = f"""Eres el director editorial y editor jefe de Shorts de 'Última Señal', un canal documental de aviación de altísima retención.
+Analiza la transcripción con marcas de tiempo del documental "{video_info['title']}" y selecciona UN único fragmento para convertirlo en un YouTube Short viral.
+
+OBJETIVO DE ESTE CLIP: {enfoque}
+FRANJAS YA USADAS (NO SOLAPAR): {evitar_texto}
+
+REGLAS ESTRICTAS:
+1. Duración ideal: entre 35 y 55 segundos (nunca menos de 30s ni más de 58s).
+2. Usa exactamente los tiempos de inicio y fin de los segmentos disponibles para que ninguna frase quede cortada a la mitad.
+3. El clip debe funcionar por sí solo con un gancho brutal en los primeros 3 segundos y un cierre tenso que invite a ver el documental completo.
+4. Responde ÚNICAMENTE con un JSON válido con esta estructura:
+{{
+  "start_time": 12.40,
+  "end_time": 58.90,
+  "hook_banner": "TEXTO CORTO EN MAYÚSCULAS (MÁX 4 PALABRAS)",
+  "short_title": "Título viral sin hashtags (máx 58 caracteres)",
+  "hook_descripcion": "2 frases cortas con gancho sobre este momento",
+  "palabras_clave": ["palabra1", "palabra2", "palabra3", "palabra4", "palabra5", "palabra6"]
+}}
+
+TRANSCRIPCIÓN:
+{guion_con_tiempos}
+"""
+
+    resp = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": "llama-3.3-70b-versatile",
+            "temperature": 0.4,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=60,
+    )
+    resp.raise_for_status()
+    data = json.loads(resp.json()["choices"][0]["message"]["content"])
+
+    start = float(data["start_time"])
+    end = float(data["end_time"])
+    if end - start > 58.0:
+        end = start + 56.0
+    if end - start < 25.0:
+        end = min(float(video_info["duration"]), start + 42.0)
+
+    data["start_time"] = round(start, 2)
+    data["end_time"] = round(end, 2)
+    return data
+
+
+def cargar_fuente(size, bold=True):
+    rutas = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        if bold
+        else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+        if bold
+        else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ]
+    for r in rutas:
+        if os.path.exists(r):
+            return ImageFont.truetype(r, size)
+    return ImageFont.load_default()
+
+
+def generar_overlays_png(hook_banner):
+    # 1. Cabecera superior estilo emisión documental (1080x260)
+    hud = Image.new("RGBA", (1080, 260), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(hud)
+
+    # Pastilla superior: ● ÚLTIMA SEÑAL · ARCHIVO
+    draw.rounded_rectangle([290, 20, 790, 76], radius=28, fill=(15, 17, 22, 225), outline=(229, 37, 37, 255), width=2)
+    draw.ellipse([322, 39, 340, 57], fill=(229, 37, 37, 255))
+    f_tag = cargar_fuente(24, bold=True)
+    draw.text((356, 34), "ÚLTIMA SEÑAL · ARCHIVO", font=f_tag, fill=(240, 240, 245, 255))
+
+    # Titular gancho en mayúsculas
+    texto_banner = hook_banner.upper().strip()[:32]
+    f_hook = cargar_fuente(50, bold=True)
+    bbox = draw.textbbox((0, 0), texto_banner, font=f_hook)
+    tw = bbox[2] - bbox[0]
+    tx = max(40, (1080 - tw) // 2)
+    draw.text((tx + 3, 113), texto_banner, font=f_hook, fill=(0, 0, 0, 210))
+    draw.text((tx, 110), texto_banner, font=f_hook, fill=(255, 255, 255, 255))
+    hud.save("hud_top.png")
+
+    # 2. Llamada a la acción inferior limpia (1080x140)
+    cta = Image.new("RGBA", (1080, 140), (0, 0, 0, 0))
+    draw_cta = ImageDraw.Draw(cta)
+    draw_cta.rounded_rectangle([215, 25, 865, 92], radius=32, fill=(15, 17, 22, 215), outline=(255, 255, 255, 70), width=2)
+    f_cta = cargar_fuente(27, bold=True)
+    label = "▼  DOCUMENTAL COMPLETO EN EL CANAL"
+    bb = draw_cta.textbbox((0, 0), label, font=f_cta)
+    cx = (1080 - (bb[2] - bb[0])) // 2
+    draw_cta.text((cx, 43), label, font=f_cta, fill=(245, 245, 245, 255))
+    cta.save("cta_bottom.png")
+
+
+def formato_tiempo_ass(segundos):
+    segundos = max(0.0, segundos)
+    h = int(segundos // 3600)
+    m = int((segundos % 3600) // 60)
+    s = int(segundos % 60)
+    cs = int(round((segundos - int(segundos)) * 100))
+    if cs >= 100:
+        s += 1
+        cs = 0
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def generar_subtitulos_ass(transcripcion, start_time, end_time, palabras_clave, ruta_ass="subtitulos.ass"):
+    palabras_raw = transcripcion.get("words", [])
+    filtradas = []
+    for w in palabras_raw:
+        ws = float(w["start"])
+        we = float(w["end"])
+        if we > start_time and ws < end_time:
+            filtradas.append(
+                {
+                    "word": w["word"].strip(),
+                    "start": max(0.0, ws - start_time),
+                    "end": min(end_time - start_time, we - start_time),
+                }
+            )
+
+    claves_set = {re.sub(r"[^\wáéíóúüñ]", "", p.lower()) for p in palabras_clave}
+
+    cabecera = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Karaoke,DejaVu Sans,68,&H00FFFFFF,&H0000B8FF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,6,3,2,60,60,430,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+    eventos = []
+    # Agrupa en bloques de 3 palabras para lectura ultrarrápida en vertical
+    tam_bloque = 3
+    for i in range(0, len(filtradas), tam_bloque):
+        bloque = filtradas[i : i + tam_bloque]
+        if not bloque:
+            continue
+        for idx_activo, w_act in enumerate(bloque):
+            t_ini = w_act["start"]
+            t_fin = bloque[idx_activo + 1]["start"] if idx_activo + 1 < len(bloque) else w_act["end"]
+            if t_fin <= t_ini:
+                t_fin = t_ini + 0.12
+
+            partes_texto = []
+            for j, w_item in enumerate(bloque):
+                palabra_txt = w_item["word"].upper()
+                limpia = re.sub(r"[^\wáéíóúüñ]", "", palabra_txt.lower())
+                if j == idx_activo:
+                    color = "&H003333FF&" if limpia in claves_set else "&H0000B8FF&"
+                    partes_texto.append(f"{{\\c{color}\\fscx110\\fscy110}}{palabra_txt}{{\\fscx100\\fscy100\\c&H00FFFFFF&}}")
+                else:
+                    partes_texto.append(palabra_txt)
+
+            linea_ass = f"Dialogue: 0,{formato_tiempo_ass(t_ini)},{formato_tiempo_ass(t_fin)},Karaoke,,0,0,0,,{' '.join(partes_texto)}"
+            eventos.append(linea_ass)
+
+    with open(ruta_ass, "w", encoding="utf-8") as f:
+        f.write(cabecera + "\n".join(eventos) + "\n")
+
+
+def renderizar_short(video_mp4, seleccion, transcripcion, salida_short="short_final.mp4"):
+    start = seleccion["start_time"]
+    end = seleccion["end_time"]
+    duracion = round(end - start, 2)
+
+    generar_overlays_png(seleccion["hook_banner"])
+    generar_subtitulos_ass(transcripcion, start, end, seleccion.get("palabras_clave", []))
+
+    filtro_complejo = (
+        f"[0:v]trim=start={start}:end={end},setpts=PTS-STARTPTS[vtrim];"
+        f"[vtrim]split=2[vbg][vfg];"
+        f"[vbg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=38,eq=brightness=-0.22:saturation=1.15[bg];"
+        f"[vfg]scale=-2:810,crop=1080:810:(iw-1080)/2:0,pad=1080:818:0:4:color=#CC1F1F[fg];"
+        f"[bg][fg]overlay=0:430[v1];"
+        f"[v1][1:v]overlay=0:130[v2];"
+        f"[v2]drawbox=x=0:y=1248:w='iw*(t/{duracion})':h=8:color=#E52525@0.95:t=fill[v3];"
+        f"[v3][2:v]overlay=0:1620[v4];"
+        f"[v4]ass=subtitulos.ass[vout];"
+        f"[0:a]atrim=start={start}:end={end},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
     )
 
-    # Limpieza de temporales
-    for c in clips_verticales:
-        if os.path.exists(c):
-            os.remove(c)
-    if os.path.exists(lista_txt):
-        os.remove(lista_txt)
-    if os.path.exists(video_vert_temp):
-        os.remove(video_vert_temp)
-    if os.path.exists(carpeta_clips_vert):
-        try:
-            os.rmdir(carpeta_clips_vert)
-        except Exception:
-            pass
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        video_mp4,
+        "-i",
+        "hud_top.png",
+        "-i",
+        "cta_bottom.png",
+        "-filter_complex",
+        filtro_complejo,
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "20",
+        "-r",
+        "30",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        salida_short,
+    ]
+    subprocess.run(cmd, check=True)
+    return salida_short
 
-    return ruta_salida_short
+
+def subir_short_youtube(youtube, ruta_mp4, video_info, seleccion):
+    descripcion = (
+        f"{seleccion['hook_descripcion'].strip()}\n\n"
+        f"▶ Documental completo aquí: https://youtu.be/{video_info['id']}\n\n"
+        f"#aviacion #documental #ultimasenal #historia #shorts"
+    )
+
+    cuerpo = {
+        "snippet": {
+            "title": seleccion["short_title"][:95],
+            "description": descripcion,
+            "tags": [
+                "aviacion",
+                "documental",
+                "ultima senal",
+                "accidentes aereos",
+                "caja negra",
+                "shorts",
+            ],
+            "categoryId": "27",
+            "defaultLanguage": "es",
+        },
+        "status": {
+            "privacyStatus": "public",
+            "selfDeclaredMadeForKids": False,
+            "containsSyntheticMedia": True,
+        },
+    }
+
+    media = MediaFileUpload(ruta_mp4, chunksize=1024 * 1024, resumable=True, mimetype="video/mp4")
+    request = youtube.videos().insert(part="snippet,status", body=cuerpo, media_body=media)
+
+    response = None
+    while response is None:
+        _, response = request.next_chunk()
+
+    return response["id"]
+
+
+def main():
+    youtube = obtener_cliente_youtube()
+    historial = cargar_historial()
+
+    video_info, rangos_usados = buscar_video_candidato(youtube, historial)
+    if not video_info:
+        print("No hay documentales largos públicos nuevos con cupo disponible para Shorts. Saliendo sin errores.")
+        return
+
+    print(f"Procesando Short #{video_info['numero_clip']} de: {video_info['title']} ({video_info['id']})")
+    mp4_origen = descargar_video(video_info["id"])
+    transcripcion = transcribir_con_tiempos(mp4_origen)
+    seleccion = elegir_momento_viral(video_info, transcripcion, rangos_usados)
+    print(f"Clip elegido: {seleccion['start_time']}s -> {seleccion['end_time']}s | {seleccion['short_title']}")
+
+    short_mp4 = renderizar_short(mp4_origen, seleccion, transcripcion)
+    short_id = subir_short_youtube(youtube, short_mp4, video_info, seleccion)
+    print(f"Short publicado correctamente: https://youtube.com/shorts/{short_id}")
+
+    historial["shorts_publicados"].append(
+        {
+            "short_id": short_id,
+            "source_video_id": video_info["id"],
+            "source_title": video_info["title"],
+            "clip_number": video_info["numero_clip"],
+            "start_time": seleccion["start_time"],
+            "end_time": seleccion["end_time"],
+            "short_title": seleccion["short_title"],
+            "published_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+    guardar_historial(historial)
+
+
+if __name__ == "__main__":
+    main()
