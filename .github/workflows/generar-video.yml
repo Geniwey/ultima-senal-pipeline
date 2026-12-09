@@ -1,67 +1,57 @@
-name: Generar y Publicar Video
+name: Generar y Publicar Short Automático
 
 on:
+  schedule:
+    # Martes 19:30 CET (18:30 UTC) -> Gancho 48h después del estreno del domingo
+    - cron: '30 18 * * 2'
+    # Jueves 19:30 CET (18:30 UTC) -> Clímax en cabina a mitad de semana
+    - cron: '30 18 * * 4'
+    # Sábado 14:00 CET (13:00 UTC) -> Giro / investigación 24h antes del nuevo documental
+    - cron: '0 13 * * 6'
   workflow_dispatch:
-    inputs:
-      tema:
-        description: 'Título o tema del documental'
-        required: true
-        default: 'Vuelo Helios 522: el avión fantasma que voló sin pilotos'
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  crear-y-subir-short:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
 
-      - name: Configurar Python
+      - name: Configurar Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
-      - name: Instalar FFmpeg y Tesseract OCR
+      - name: Instalar FFmpeg y fuentes de subtítulos
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg tesseract-ocr tesseract-ocr-eng tesseract-ocr-spa
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
 
       - name: Instalar dependencias Python
         run: |
           pip install --upgrade pip
-          pip install groq openai requests pillow numpy matplotlib edge-tts pytesseract google-api-python-client google-auth-oauthlib
+          pip install -r requirements.txt
 
-      - name: Test de integridad antes de ejecutar
-        run: python test_pipeline.py
-
-      - name: Ejecutar pipeline documental
+      - name: Generar, editar y publicar Short en YouTube
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-        run: python pipeline_auto.py "${{ github.event.inputs.tema }}"
-
-      - name: Recopilar archivos finales
-        run: |
-          mkdir -p artefactos_finales
-          find . -maxdepth 3 -not -path '*/.*' -not -path './artefactos_finales*' \
-            \( -name "*.mp4" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.png" -o -name "*.json" \) \
-            ! -name "clip_*.mp4" ! -name "escena_*.png" ! -name "*_cand_*.png" ! -name "*_temp*" \
-            -exec cp {} artefactos_finales/ \;
-          ls -lh artefactos_finales/
-
-      - name: Subir video y miniatura a YouTube (Borrador Privado)
-        env:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-        run: python subir_youtube.py
+        run: |
+          python generar_shorts.py
 
-      - name: Guardar copia de respaldo en GitHub
-        uses: actions/upload-artifact@v4
-        with:
-          name: video-definitivo-${{ github.run_id }}
-          path: artefactos_finales/
-          if-no-files-found: error
+      - name: Guardar historial de Shorts publicados en el repo
+        run: |
+          if [ -f shorts_historial.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add shorts_historial.json
+            if ! git diff --staged --quiet; then
+              git commit -m "chore: registrar short publicado"
+              git push
+            fi
+          fi
