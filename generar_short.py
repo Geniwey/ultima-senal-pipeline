@@ -1,7 +1,6 @@
 import os
 import re
 import json
-import math
 import subprocess
 from datetime import datetime, timezone
 import requests
@@ -88,7 +87,6 @@ def buscar_video_candidato(youtube, historial):
         conteo_por_video[vid] = conteo_por_video.get(vid, 0) + 1
         rangos_usados.setdefault(vid, []).append((entry["start_time"], entry["end_time"]))
 
-    # Prioriza los documentales largos (> 3 min) públicos más recientes que aún tengan < 3 Shorts
     for v in detalles.get("items", []):
         estado = v.get("status", {}).get("privacyStatus")
         duracion = iso_a_segundos(v.get("contentDetails", {}).get("duration"))
@@ -177,13 +175,11 @@ def transcribir_con_tiempos(video_mp4):
 
 def elegir_momento_viral(video_info, transcripcion, rangos_usados):
     segmentos = transcripcion.get("segments", [])
-    lineas = []
-    for s in segmentos:
-        lineas.append(f"[{s['start']:.2f}s - {s['end']:.2f}s] {s['text'].strip()}")
+    lineas = [f"[{s['start']:.2f}s - {s['end']:.2f}s] {s['text'].strip()}" for s in segmentos]
     guion_con_tiempos = "\n".join(lineas)
 
     enfoque_por_clip = {
-        1: "CLIP 1 (EL GANCHO / MISTERIO): El arranque más magnético o la anomalía inicial que deja al espectador atrapado.",
+        1: "CLIP 1 (EL GANCHO / MISTERIO): El arranque más magnético o la anomalía inicial que atrapa al espectador.",
         2: "CLIP 2 (CLÍMAX / TENSIÓN MÁXIMA): El momento más crítico en cabina, el fallo fatal o el punto de no retorno.",
         3: "CLIP 3 (INVESTIGACIÓN / GIRO FINAL): El hallazgo clave de la caja negra o la conclusión impactante.",
     }
@@ -203,8 +199,8 @@ FRANJAS YA USADAS (NO SOLAPAR): {evitar_texto}
 REGLAS ESTRICTAS:
 1. Duración ideal: entre 35 y 55 segundos (nunca menos de 30s ni más de 58s).
 2. Usa exactamente los tiempos de inicio y fin de los segmentos disponibles para que ninguna frase quede cortada a la mitad.
-3. El clip debe funcionar por sí solo con un gancho brutal en los primeros 3 segundos y un cierre tenso que invite a ver el documental completo.
-4. Responde ÚNICAMENTE con un JSON válido con esta estructura:
+3. El clip debe funcionar por sí solo con un gancho potente en los primeros 3 segundos y un cierre tenso.
+4. Responde ÚNICAMENTE con un JSON válido:
 {{
   "start_time": 12.40,
   "end_time": 58.90,
@@ -263,17 +259,14 @@ def cargar_fuente(size, bold=True):
 
 
 def generar_overlays_png(hook_banner):
-    # 1. Cabecera superior estilo emisión documental (1080x260)
     hud = Image.new("RGBA", (1080, 260), (0, 0, 0, 0))
     draw = ImageDraw.Draw(hud)
 
-    # Pastilla superior: ● ÚLTIMA SEÑAL · ARCHIVO
     draw.rounded_rectangle([290, 20, 790, 76], radius=28, fill=(15, 17, 22, 225), outline=(229, 37, 37, 255), width=2)
     draw.ellipse([322, 39, 340, 57], fill=(229, 37, 37, 255))
     f_tag = cargar_fuente(24, bold=True)
     draw.text((356, 34), "ÚLTIMA SEÑAL · ARCHIVO", font=f_tag, fill=(240, 240, 245, 255))
 
-    # Titular gancho en mayúsculas
     texto_banner = hook_banner.upper().strip()[:32]
     f_hook = cargar_fuente(50, bold=True)
     bbox = draw.textbbox((0, 0), texto_banner, font=f_hook)
@@ -283,7 +276,6 @@ def generar_overlays_png(hook_banner):
     draw.text((tx, 110), texto_banner, font=f_hook, fill=(255, 255, 255, 255))
     hud.save("hud_top.png")
 
-    # 2. Llamada a la acción inferior limpia (1080x140)
     cta = Image.new("RGBA", (1080, 140), (0, 0, 0, 0))
     draw_cta = ImageDraw.Draw(cta)
     draw_cta.rounded_rectangle([215, 25, 865, 92], radius=32, fill=(15, 17, 22, 215), outline=(255, 255, 255, 70), width=2)
@@ -307,21 +299,49 @@ def formato_tiempo_ass(segundos):
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def generar_subtitulos_ass(transcripcion, start_time, end_time, palabras_clave, ruta_ass="subtitulos.ass"):
-    palabras_raw = transcripcion.get("words", [])
+def extraer_palabras(transcripcion, start_time, end_time):
+    palabras_raw = transcripcion.get("words") or []
     filtradas = []
-    for w in palabras_raw:
-        ws = float(w["start"])
-        we = float(w["end"])
-        if we > start_time and ws < end_time:
-            filtradas.append(
-                {
-                    "word": w["word"].strip(),
-                    "start": max(0.0, ws - start_time),
-                    "end": min(end_time - start_time, we - start_time),
-                }
-            )
+    if palabras_raw:
+        for w in palabras_raw:
+            ws = float(w["start"])
+            we = float(w["end"])
+            if we > start_time and ws < end_time:
+                filtradas.append(
+                    {
+                        "word": w["word"].strip(),
+                        "start": max(0.0, ws - start_time),
+                        "end": min(end_time - start_time, we - start_time),
+                    }
+                )
+        return filtradas
 
+    for seg in transcripcion.get("segments", []):
+        ss = float(seg["start"])
+        se = float(seg["end"])
+        if se <= start_time or ss >= end_time:
+            continue
+        palabras = seg.get("text", "").strip().split()
+        if not palabras:
+            continue
+        dur_seg = max(0.2, se - ss)
+        paso = dur_seg / len(palabras)
+        for idx, p in enumerate(palabras):
+            ws = ss + idx * paso
+            we = ws + paso
+            if we > start_time and ws < end_time:
+                filtradas.append(
+                    {
+                        "word": p,
+                        "start": max(0.0, ws - start_time),
+                        "end": min(end_time - start_time, we - start_time),
+                    }
+                )
+    return filtradas
+
+
+def generar_subtitulos_ass(transcripcion, start_time, end_time, palabras_clave, ruta_ass="subtitulos.ass"):
+    filtradas = extraer_palabras(transcripcion, start_time, end_time)
     claves_set = {re.sub(r"[^\wáéíóúüñ]", "", p.lower()) for p in palabras_clave}
 
     cabecera = """[Script Info]
@@ -340,7 +360,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
     eventos = []
-    # Agrupa en bloques de 3 palabras para lectura ultrarrápida en vertical
     tam_bloque = 3
     for i in range(0, len(filtradas), tam_bloque):
         bloque = filtradas[i : i + tam_bloque]
@@ -454,7 +473,7 @@ def subir_short_youtube(youtube, ruta_mp4, video_info, seleccion):
         },
     }
 
-    media = MediaFileUpload(ruta_mp4, chunksize=1024 * 1024, resumable=True, mimetype="video/mp4")
+    media = MediaFileUpload(ruta_mp4, chunksize=2 * 1024 * 1024, resumable=True, mimetype="video/mp4")
     request = youtube.videos().insert(part="snippet,status", body=cuerpo, media_body=media)
 
     response = None
