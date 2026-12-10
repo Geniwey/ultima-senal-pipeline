@@ -1,20 +1,15 @@
-name: Generar y Publicar Short Automático
+name: Generar y Subir Documental Largo
 
 on:
-  schedule:
-    # Martes 19:30 CET (18:30 UTC) -> Gancho 48h después del estreno del domingo
-    - cron: '30 18 * * 2'
-    # Jueves 19:30 CET (18:30 UTC) -> Clímax en cabina a mitad de semana
-    - cron: '30 18 * * 4'
-    # Sábado 14:00 CET (13:00 UTC) -> Giro / investigación 24h antes del nuevo documental
-    - cron: '0 13 * * 6'
   workflow_dispatch:
-
-permissions:
-  contents: write
+    inputs:
+      tema:
+        description: 'Título o caso aéreo del documental (ej: Vuelo Helios 522)'
+        required: false
+        default: ''
 
 jobs:
-  crear-y-subir-short:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Clonar repositorio
@@ -25,33 +20,57 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Instalar FFmpeg y fuentes de subtítulos
+      - name: Instalar FFmpeg, Tesseract y fuentes
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
+          sudo apt-get install -y ffmpeg tesseract-ocr fonts-dejavu-core fonts-liberation
 
       - name: Instalar dependencias Python
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Generar, editar y publicar Short en YouTube
+      - name: Test de integridad antes de ejecutar
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
         run: |
-          python generar_shorts.py
-
-      - name: Guardar historial de Shorts publicados en el repo
-        run: |
-          if [ -f shorts_historial.json ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add shorts_historial.json
-            if ! git diff --staged --quiet; then
-              git commit -m "chore: registrar short publicado"
-              git push
-            fi
+          if [ -f test_pipeline.py ]; then
+            python test_pipeline.py
           fi
+
+      - name: Ejecutar pipeline documental
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TEMA: ${{ github.event.inputs.tema }}
+        run: |
+          if [ -n "${{ github.event.inputs.tema }}" ]; then
+            python pipeline_auto.py "${{ github.event.inputs.tema }}" || python pipeline_auto.py
+          else
+            python pipeline_auto.py
+          fi
+
+      - name: Subir documental a YouTube en Privado
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          TEMA: ${{ github.event.inputs.tema }}
+        run: |
+          python subir_youtube.py
+
+      - name: Subir artefactos generados de respaldo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: documental-generado
+          path: |
+            *.mp4
+            *.png
+            *.jpg
+            guion.json
+            salida/**
+            output/**
+          if-no-files-found: ignore
