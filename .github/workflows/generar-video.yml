@@ -62,7 +62,6 @@ jobs:
           MODELSLAB_API_KEY: ${{ secrets.MODELSLAB_API_KEY }}
           POLLINATIONS_API_TOKEN: ${{ secrets.POLLINATIONS_API_TOKEN }}
           POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_TOKEN }}
-          TEMA: ${{ github.event.inputs.tema }}
         run: |
           if [ -n "${{ github.event.inputs.tema }}" ]; then
             python pipeline_auto.py "${{ github.event.inputs.tema }}"
@@ -72,10 +71,11 @@ jobs:
 
       - name: Subir documental a YouTube en Privado
         env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          TEMA: ${{ github.event.inputs.tema }}
+          TEMA_INPUT: ${{ github.event.inputs.tema }}
         run: |
           python subir_youtube.py
 
