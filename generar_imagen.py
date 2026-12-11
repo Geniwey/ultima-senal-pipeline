@@ -10,7 +10,7 @@ import re
 ESTILO_BASE = "cinematic documentary photography, photorealistic, sharp focus, smooth unmarked metallic surfaces, dramatic moody lighting, 8k"
 TIMEOUT = 40
 TAMANO_MINIMO_BYTES = 12_000
-_agotado = {"cf_flux": False, "cf_sdxl": False, "hf": False, "pol": False}
+_agotado = {"cf_flux": False, "cf_sdxl": False, "hf": False, "pol": False, "gemini": False}
 _ultima_fue_emergencia = [False]
 _hashes_usados = []
 _aprobadas_por_plano = {}
@@ -235,7 +235,8 @@ def _descargar_cf(prompt: str, destino: str, modelo: str) -> bool:
     clave = "cf_flux" if "flux" in modelo else "cf_sdxl"
     if _agotado[clave]:
         return False
-    acc, tok = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
+    acc = (os.environ.get("CF_ACCOUNT_ID") or "").strip()
+    tok = (os.environ.get("CF_API_TOKEN") or "").strip()
     if not acc or not tok:
         return False
     url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{modelo}"
@@ -246,9 +247,11 @@ def _descargar_cf(prompt: str, destino: str, modelo: str) -> bool:
             if "application/json" in r.headers.get("Content-Type", ""):
                 b64 = r.json().get("result", {}).get("image")
                 if b64:
-                    open(destino, "wb").write(base64.b64decode(b64))
+                    with open(destino, "wb") as f:
+                        f.write(base64.b64decode(b64))
             else:
-                open(destino, "wb").write(r.content)
+                with open(destino, "wb") as f:
+                    f.write(r.content)
             if _validar_imagen(destino):
                 _normalizar_16_9(destino)
                 return True
@@ -262,40 +265,77 @@ def _descargar_cf(prompt: str, destino: str, modelo: str) -> bool:
 def _descargar_hf(prompt: str, destino: str) -> bool:
     if _agotado["hf"]:
         return False
-    tok = os.environ.get("HF_TOKEN", "").strip()
+    tok = (os.environ.get("HF_TOKEN") or os.environ.get("HF_API_TOKEN") or "").strip()
     if not tok:
         return False
-    url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
-    try:
-        r = requests.post(url, headers={"Authorization": f"Bearer {tok}"}, json={"inputs": prompt}, timeout=TIMEOUT)
-        if r.status_code == 200:
-            open(destino, "wb").write(r.content)
-            if _validar_imagen(destino):
-                _normalizar_16_9(destino)
-                return True
-        elif r.status_code in (402, 429):
-            _agotado["hf"] = True
-    except Exception:
-        pass
+    modelos = [
+        "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+        "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-xl-base-1.0",
+    ]
+    for url in modelos:
+        try:
+            r = requests.post(url, headers={"Authorization": f"Bearer {tok}"}, json={"inputs": prompt}, timeout=TIMEOUT)
+            if r.status_code == 200:
+                with open(destino, "wb") as f:
+                    f.write(r.content)
+                if _validar_imagen(destino):
+                    _normalizar_16_9(destino)
+                    return True
+            elif r.status_code in (401, 402, 429):
+                _agotado["hf"] = True
+                break
+        except Exception:
+            continue
     return False
 
 
 def _descargar_pol(prompt: str, destino: str, semilla: int) -> bool:
     if _agotado["pol"]:
         return False
-    key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
+    key = (os.environ.get("POLLINATIONS_API_KEY") or os.environ.get("POLLINATIONS_API_TOKEN") or "").strip()
     q = urllib.parse.quote(prompt)
-    url = f"https://gen.pollinations.ai/image/{q}?model=flux&width=1280&height=720&seed={semilla}" if key else f"https://image.pollinations.ai/prompt/{q}?width=1280&height=720&seed={semilla}&model=flux&nologo=true"
-    headers = {"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"} if key else {"User-Agent": "Mozilla/5.0"}
+    rutas = []
+    if key:
+        rutas.append((f"https://gen.pollinations.ai/image/{q}?model=flux&width=1280&height=720&seed={semilla}", {"Authorization": f"Bearer {key}", "User-Agent": "Mozilla/5.0"}, False))
+    rutas.append((f"https://image.pollinations.ai/prompt/{q}?width=1280&height=720&seed={semilla}&model=flux&nologo=true", {"User-Agent": "Mozilla/5.0"}, True))
+
+    for url, headers, recortar in rutas:
+        try:
+            r = requests.get(url, headers=headers, timeout=TIMEOUT)
+            if r.status_code == 200:
+                with open(destino, "wb") as f:
+                    f.write(r.content)
+                if _validar_imagen(destino):
+                    _normalizar_16_9(destino, recortar_wm=recortar)
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _descargar_gemini(prompt: str, destino: str) -> bool:
+    if _agotado["gemini"]:
+        return False
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not key:
+        return False
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={key}"
+    payload = {
+        "instances": [{"prompt": prompt}],
+        "parameters": {"sampleCount": 1, "aspectRatio": "16:9"},
+    }
     try:
-        r = requests.get(url, headers=headers, timeout=TIMEOUT)
+        r = requests.post(url, json=payload, timeout=TIMEOUT)
         if r.status_code == 200:
-            open(destino, "wb").write(r.content)
-            if _validar_imagen(destino):
-                _normalizar_16_9(destino, recortar_wm=(not key))
-                return True
-        elif r.status_code in (401, 402, 429) and not key:
-            _agotado["pol"] = True
+            preds = r.json().get("predictions", [])
+            if preds and preds[0].get("bytesBase64Encoded"):
+                with open(destino, "wb") as f:
+                    f.write(base64.b64decode(preds[0]["bytesBase64Encoded"]))
+                if _validar_imagen(destino):
+                    _normalizar_16_9(destino)
+                    return True
+        elif r.status_code in (400, 403, 429):
+            _agotado["gemini"] = True
     except Exception:
         pass
     return False
@@ -303,7 +343,7 @@ def _descargar_pol(prompt: str, destino: str, semilla: int) -> bool:
 
 def _descargar_archivo(prompt: str, destino: str, semilla: int) -> bool:
     query = " ".join(re.findall(r"[A-Za-z0-9]+", prompt)[:5]) or "documentary night sky"
-    pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
+    pexels_key = (os.environ.get("PEXELS_API_KEY") or "").strip()
     if pexels_key:
         try:
             rp = requests.get("https://api.pexels.com/v1/search", headers={"Authorization": pexels_key}, params={"query": query, "orientation": "landscape", "per_page": 10}, timeout=20)
@@ -313,7 +353,8 @@ def _descargar_archivo(prompt: str, destino: str, semilla: int) -> bool:
                 if u and u not in _urls_usadas:
                     ri = requests.get(u, timeout=25)
                     if ri.status_code == 200:
-                        open(destino, "wb").write(ri.content)
+                        with open(destino, "wb") as out:
+                            out.write(ri.content)
                         if _validar_imagen(destino):
                             _normalizar_16_9(destino, tono_doc=True)
                             _urls_usadas.add(u)
@@ -322,6 +363,48 @@ def _descargar_archivo(prompt: str, destino: str, semilla: int) -> bool:
         except Exception:
             pass
     return False
+
+
+def _generar_fondo_radar_emergencia(ruta_salida: str, semilla: int) -> bool:
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import numpy as np
+
+        rng = np.random.default_rng(semilla)
+        fig, ax = plt.subplots(figsize=(19.2, 10.8), dpi=100)
+        fig.patch.set_facecolor("#060B14")
+        ax.set_facecolor("#08101E")
+        ax.set_xlim(-1.8, 1.8)
+        ax.set_ylim(-1.0, 1.0)
+        ax.axis("off")
+
+        for r in [0.25, 0.5, 0.75, 0.95]:
+            circ = plt.Circle((0, 0), r, color="#173454", fill=False, linewidth=1.8, linestyle="--")
+            ax.add_patch(circ)
+
+        ax.axhline(0, color="#173454", linewidth=1.4)
+        ax.axvline(0, color="#173454", linewidth=1.4)
+
+        ang = (semilla % 360) * np.pi / 180.0
+        ax.plot([0, np.cos(ang)], [0, np.sin(ang)], color="#00E5FF", linewidth=3.0, alpha=0.85)
+
+        xs = np.linspace(-1.6, 1.6, 120)
+        ys = -0.68 + 0.14 * np.sin(xs * 4.5 + semilla) + rng.normal(0, 0.025, size=120)
+        ax.plot(xs, ys, color="#FF6B1A", linewidth=2.6, alpha=0.8)
+
+        bx = rng.uniform(-0.7, 0.7, 4)
+        by = rng.uniform(-0.7, 0.7, 4)
+        ax.scatter(bx, by, color="#FF3B30", s=110, zorder=5)
+
+        fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
+        fig.savefig(ruta_salida, facecolor=fig.get_facecolor(), edgecolor="none")
+        plt.close(fig)
+        _normalizar_16_9(ruta_salida)
+        return _validar_imagen(ruta_salida)
+    except Exception:
+        return False
 
 
 def generar_imagen(prompt_escena: str, ruta_salida: str, semilla: int = None, es_miniatura: bool = False, plano: str = "general") -> bool:
@@ -335,7 +418,7 @@ def generar_imagen(prompt_escena: str, ruta_salida: str, semilla: int = None, es
     seed_base = semilla if semilla is not None else abs(hash(prompt_escena)) % 10000
 
     validas, objetivo = [], (3 if es_miniatura else 1)
-    intentos = [("cf_flux", 0), ("cf_sdxl", 1), ("hf", 2), ("pol", seed_base + 11)] + ([("cf_flux_2", 3)] if es_miniatura else [])
+    intentos = [("cf_flux", 0), ("cf_sdxl", 1), ("hf", 2), ("pol", seed_base + 11), ("gemini", 3)] + ([("cf_flux_2", 4)] if es_miniatura else [])
 
     for i, (prov, s) in enumerate(intentos):
         cand = f"{ruta_salida}_cand_{i}.png"
@@ -345,6 +428,8 @@ def generar_imagen(prompt_escena: str, ruta_salida: str, semilla: int = None, es
             ok = _descargar_cf(prompt_completo, cand, "@cf/bytedance/stable-diffusion-xl-lightning")
         elif prov == "hf":
             ok = _descargar_hf(prompt_completo, cand)
+        elif prov == "gemini":
+            ok = _descargar_gemini(prompt_completo, cand)
         else:
             ok = _descargar_pol(prompt_completo, cand, s)
 
@@ -391,6 +476,11 @@ def generar_imagen(prompt_escena: str, ruta_salida: str, semilla: int = None, es
         _reutilizaciones[fuente] = _reutilizaciones.get(fuente, 0) + 1
         _stats["reutilizadas_banco"] += 1
         return True
+
+    if _generar_fondo_radar_emergencia(ruta_salida, seed_base):
+        _stats["reutilizadas_banco"] += 1
+        return True
+
     return False
 
 
