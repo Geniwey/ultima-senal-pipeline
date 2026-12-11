@@ -1,8 +1,15 @@
+edge-tts
 groq
 requests
 Pillow
 matplotlib
 numpy
+scipy
+pytesseract
+opencv-python-headless
+imageio
+imageio-ffmpeg
+python-dotenv
 google-api-python-client
 google-auth-httplib2
 google-auth-oauthlib
