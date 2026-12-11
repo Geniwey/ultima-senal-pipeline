@@ -7,7 +7,10 @@ import requests
 import urllib.parse
 import re
 
-ESTILO_BASE = "cinematic documentary photography, photorealistic, sharp focus, smooth unmarked metallic surfaces, dramatic moody lighting, 8k"
+ESTILO_BASE = (
+    "cinematic aviation documentary photography, photorealistic, commercial passenger airliner, "
+    "authentic realistic engineering, sharp focus, smooth unmarked metallic surfaces, dramatic moody lighting, 8k"
+)
 TIMEOUT = 40
 TAMANO_MINIMO_BYTES = 12_000
 _agotado = {"cf_flux": False, "cf_sdxl": False, "hf": False, "pol": False, "gemini": False}
@@ -18,6 +21,7 @@ _aprobadas_generales = []
 _reutilizaciones = {}
 _idx_banco = [0]
 _urls_usadas = set()
+_contexto_global_cache = [None]
 _stats = {"generadas_ia": 0, "archivo_real": 0, "rechazadas_qa": 0, "reutilizadas_banco": 0, "infografias": 0}
 
 
@@ -34,6 +38,32 @@ def obtener_mejor_imagen_plano(plano: str) -> str:
         if os.path.exists(ruta):
             return ruta
     return ""
+
+
+def _obtener_contexto_caso() -> str:
+    if _contexto_global_cache[0] is not None:
+        return _contexto_global_cache[0]
+
+    texto_total = ""
+    for nombre in ("guion.json", "salida/guion.json", "output/guion.json"):
+        if os.path.exists(nombre):
+            try:
+                with open(nombre, "r", encoding="utf-8") as f:
+                    texto_total = f.read().lower()
+                break
+            except Exception:
+                pass
+
+    pistas = []
+    if any(w in texto_total for w in ("noche", "nocturn", "madrugada", "oscuridad", "night")):
+        pistas.append("nighttime sky, dark atmospheric lighting")
+    if any(w in texto_total for w in ("océano", "oceano", "mar ", "pacífico", "atlántico", "agua")):
+        pistas.append("over dark open ocean")
+    if any(w in texto_total for w in ("tormenta", "niebla", "lluvia", "nubes densas", "storm")):
+        pistas.append("heavy storm clouds, low visibility")
+
+    _contexto_global_cache[0] = ", ".join(pistas)
+    return _contexto_global_cache[0]
 
 
 def _cargar_datos_infografias() -> dict:
@@ -414,7 +444,10 @@ def generar_imagen(prompt_escena: str, ruta_salida: str, semilla: int = None, es
         return _generar_infografia_codigo(prompt_escena, ruta_salida)
 
     prompt_limpio = re.sub(r"\bno\s+\w+\b", "", prompt_escena, flags=re.IGNORECASE).strip(" ,.")
-    prompt_completo = f"{prompt_limpio}, {ESTILO_BASE}"
+    contexto_caso = _obtener_contexto_caso()
+    es_exterior = any(w in prompt_limpio.lower() for w in ("airplane", "aircraft", "jet", "flight", "sky", "ocean", "avión", "avion", "vuelo", "cielo", "mar"))
+    extra_ambiente = f", {contexto_caso}" if (contexto_caso and es_exterior and not es_miniatura) else ""
+    prompt_completo = f"{prompt_limpio}{extra_ambiente}, {ESTILO_BASE}"
     seed_base = semilla if semilla is not None else abs(hash(prompt_escena)) % 10000
 
     validas, objetivo = [], (3 if es_miniatura else 1)
