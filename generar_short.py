@@ -1,11 +1,12 @@
 import os
 import re
 import json
-import base64
+import asyncio
 import shutil
 import subprocess
 from datetime import datetime, timezone
 import requests
+import edge_tts
 from PIL import Image, ImageDraw, ImageFont
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
@@ -99,6 +100,7 @@ def buscar_video_candidato(youtube, historial):
                 return {
                     "id": vid,
                     "title": v["snippet"]["title"],
+                    "description": v["snippet"].get("description", ""),
                     "duration": duracion,
                     "numero_clip": usados + 1,
                 }, rangos_usados.get(vid, [])
@@ -106,28 +108,71 @@ def buscar_video_candidato(youtube, historial):
     return None, []
 
 
-def _preparar_cookies():
-    raw = (os.environ.get("YT_COOKIES") or "").strip()
-    if not raw:
-        return None
-    ruta = "cookies.txt"
+def _recuperar_desde_artefacto_actions(video_id, salida_mp4):
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if not (shutil.which("gh") and os.environ.get("GH_TOKEN") and repo):
+        return False
+
     try:
-        if "# Netscape" in raw or "\t" in raw or ".youtube.com" in raw:
-            with open(ruta, "w", encoding="utf-8") as f:
-                f.write(raw + "\n")
-        else:
-            decodificado = base64.b64decode(raw).decode("utf-8", errors="ignore")
-            with open(ruta, "w", encoding="utf-8") as f:
-                f.write(decodificado + "\n")
-        if os.path.exists(ruta) and os.path.getsize(ruta) > 20:
-            return ruta
-    except Exception:
-        pass
-    return None
+        res_art = subprocess.run(
+            ["gh", "api", f"repos/{repo}/actions/artifacts?per_page=30"],
+            capture_output=True,
+            text=True,
+        )
+        if res_art.returncode != 0:
+            return False
+
+        artifacts = json.loads(res_art.stdout).get("artifacts", [])
+        for art in artifacts:
+            if art.get("expired"):
+                continue
+            if "documental" not in art.get("name", "").lower():
+                continue
+
+            run_id = str(art["workflow_run"]["id"])
+            tmp_dir = "artifact_tmp"
+            os.makedirs(tmp_dir, exist_ok=True)
+            dl = subprocess.run(
+                ["gh", "run", "download", run_id, "-n", art["name"], "-D", tmp_dir],
+                capture_output=True,
+                text=True,
+            )
+            if dl.returncode == 0:
+                candidatos = []
+                for r_dir, _, files in os.walk(tmp_dir):
+                    for fn in files:
+                        if fn.lower().endswith(".mp4") and not fn.lower().startswith(("escena_", "clip_", "temp_")):
+                            full_p = os.path.join(r_dir, fn)
+                            candidatos.append((os.path.getsize(full_p), full_p))
+                if candidatos:
+                    candidatos.sort(reverse=True)
+                    shutil.copy2(candidatos[0][1], salida_mp4)
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                    subprocess.run(
+                        [
+                            "gh",
+                            "release",
+                            "create",
+                            f"vid-{video_id}",
+                            salida_mp4,
+                            "--title",
+                            f"Backup {video_id}",
+                            "--notes",
+                            "Cache automático desde artefacto de Actions",
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    print(f"Vídeo {video_id} recuperado automáticamente desde artefacto de GitHub (run {run_id}).")
+                    return True
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    except Exception as e:
+        print(f"Aviso leyendo artefactos: {e}")
+    return False
 
 
 def descargar_video(video_id, salida_mp4="source_video.mp4"):
-    # 1. Intentar descargar copia directa desde GitHub Release (0 bloqueos de YouTube)
+    # Capa 1: GitHub Release creada automáticamente al subir el documental
     if shutil.which("gh") and os.environ.get("GH_TOKEN"):
         res_gh = subprocess.run(
             ["gh", "release", "download", f"vid-{video_id}", "-p", "*.mp4", "-O", salida_mp4],
@@ -135,24 +180,22 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
             text=True,
         )
         if res_gh.returncode == 0 and os.path.exists(salida_mp4) and os.path.getsize(salida_mp4) > 100_000:
-            print(f"Vídeo {video_id} obtenido desde GitHub Release sin pasar por YouTube.")
+            print(f"Vídeo {video_id} obtenido desde GitHub Release.")
             return salida_mp4
 
-    # 2. Respaldo con yt-dlp + Deno + cookies (si existen en YT_COOKIES)
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    ruta_cookies = _preparar_cookies()
-    flags_extra = []
-    if shutil.which("deno"):
-        flags_extra += ["--js-runtimes", "deno"]
-    if ruta_cookies:
-        flags_extra += ["--cookies", ruta_cookies]
+    # Capa 2: Artefactos guardados en ejecuciones anteriores de GitHub Actions
+    if _recuperar_desde_artefacto_actions(video_id, salida_mp4):
+        return salida_mp4
 
+    # Capa 3: Descarga directa con yt-dlp + Deno
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    flags_extra = ["--js-runtimes", "deno"] if shutil.which("deno") else []
     intentos = [
         [
             "yt-dlp",
             *flags_extra,
             "--extractor-args",
-            "youtube:player_client=tv_embedded,web_creator,mweb",
+            "youtube:player_client=android_vr",
             "-f",
             "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "--merge-output-format",
@@ -165,16 +208,7 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
             "yt-dlp",
             *flags_extra,
             "--extractor-args",
-            "youtube:player_client=ios,android",
-            "-f",
-            "best[ext=mp4]/best",
-            "-o",
-            salida_mp4,
-            url,
-        ],
-        [
-            "yt-dlp",
-            *flags_extra,
+            "youtube:player_client=mediaconnect,ios",
             "-f",
             "best[ext=mp4]/best",
             "-o",
@@ -183,22 +217,33 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
         ],
     ]
 
-    ultimo_error = ""
-    try:
-        for cmd in intentos:
-            res = subprocess.run(cmd, capture_output=True, text=True)
-            if res.returncode == 0 and os.path.exists(salida_mp4) and os.path.getsize(salida_mp4) > 100_000:
-                return salida_mp4
-            ultimo_error = res.stderr
-    finally:
-        if ruta_cookies and os.path.exists(ruta_cookies):
-            os.remove(ruta_cookies)
+    for cmd in intentos:
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode == 0 and os.path.exists(salida_mp4) and os.path.getsize(salida_mp4) > 100_000:
+            print(f"Vídeo {video_id} descargado desde YouTube.")
+            return salida_mp4
 
-    raise RuntimeError(
-        f"YouTube bloqueó la descarga de {video_id}. "
-        f"Solución rápida: sube el .mp4 a una Release llamada 'vid-{video_id}' en GitHub "
-        f"o añade el secreto YT_COOKIES en Settings -> Secrets -> Actions.\nDetalle: {ultimo_error}"
-    )
+    # Capa 4: Devuelve None para activar la generación autónoma sin depender de descarga
+    print(f"Aviso: No hay archivo local ni descarga directa para {video_id}. Activando modo autónomo de respaldo.")
+    return None
+
+
+def transcribir_audio_groq(audio_mp3):
+    with open(audio_mp3, "rb") as f:
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+            files={"file": ("audio.mp3", f, "audio/mpeg")},
+            data={
+                "model": "whisper-large-v3-turbo",
+                "language": "es",
+                "response_format": "verbose_json",
+                "timestamp_granularities[]": ["word", "segment"],
+            },
+            timeout=120,
+        )
+    resp.raise_for_status()
+    return resp.json()
 
 
 def transcribir_con_tiempos(video_mp4):
@@ -221,22 +266,163 @@ def transcribir_con_tiempos(video_mp4):
         check=True,
         capture_output=True,
     )
+    return transcribir_audio_groq(audio_mp3)
 
-    with open(audio_mp3, "rb") as f:
-        resp = requests.post(
-            "https://api.groq.com/openai/v1/audio/transcriptions",
-            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
-            files={"file": ("audio.mp3", f, "audio/mpeg")},
-            data={
-                "model": "whisper-large-v3-turbo",
-                "language": "es",
-                "response_format": "verbose_json",
-                "timestamp_granularities[]": ["word", "segment"],
-            },
-            timeout=120,
-        )
+
+async def _generar_voz_tts(texto, salida_mp3):
+    com = edge_tts.Communicate(texto, voice="es-ES-AlvaroNeural", rate="+5%")
+    await com.save(salida_mp3)
+
+
+def _duracion_media(ruta):
+    res = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            ruta,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return float(res.stdout.strip())
+
+
+def preparar_short_autonomo(video_info):
+    from generar_imagen import generar_imagen
+
+    enfoque_por_clip = {
+        1: "ÁNGULO 1 (EL GANCHO / MISTERIO): El inicio desconcertante y la primera anomalía en cabina.",
+        2: "ÁNGULO 2 (CLÍMAX / TENSIÓN MÁXIMA): El momento más crítico del vuelo y las alarmas contradictorias.",
+        3: "ÁNGULO 3 (HALLAZGO DE CAJA NEGRA): El detalle técnico oculto que resolvió la investigación.",
+    }
+    enfoque = enfoque_por_clip.get(video_info["numero_clip"], enfoque_por_clip[1])
+
+    prompt = f"""Eres el guionista jefe de Shorts de 'Última Señal', canal documental de investigación aérea.
+Crea un guion autónomo de 40 segundos (entre 95 y 110 palabras en español) sobre este documental:
+TÍTULO: {video_info['title']}
+CONTEXTO: {video_info.get('description', '')[:1200]}
+ENFOQUE: {enfoque}
+
+Responde ÚNICAMENTE con un JSON válido:
+{{
+  "narracion": "Texto narrado continuo, tenso y documental en español, con gancho fuerte en los primeros 3 segundos",
+  "escenas_en": [
+    "cinematic commercial airliner cockpit warning lights at night, documentary realism",
+    "aviation radar screen displaying abnormal altitude telemetry, dark control room",
+    "commercial passenger jet flying through dark storm clouds over ocean at night",
+    "aircraft pitot tube sensor close up metallic fuselage, dramatic moody lighting",
+    "orange flight data recorder black box in forensic aviation lab"
+  ],
+  "hook_banner": "TEXTO CORTO EN MAYÚSCULAS (MÁX 4 PALABRAS)",
+  "short_title": "Título viral sin hashtags (máx 58 caracteres)",
+  "hook_descripcion": "2 frases cortas con gancho sobre este caso",
+  "palabras_clave": ["palabra1", "palabra2", "palabra3", "palabra4", "palabra5", "palabra6"]
+}}"""
+
+    resp = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+        json={
+            "model": "llama-3.3-70b-versatile",
+            "temperature": 0.45,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=60,
+    )
     resp.raise_for_status()
-    return resp.json()
+    data = json.loads(resp.json()["choices"][0]["message"]["content"])
+
+    voz_mp3 = "voz_autonoma.mp3"
+    asyncio.run(_generar_voz_tts(data["narracion"], voz_mp3))
+    dur_total = _duracion_media(voz_mp3)
+    transcripcion = transcribir_audio_groq(voz_mp3)
+
+    prompts_img = data.get("escenas_en") or [
+        "commercial airliner flying at night over dark ocean, aviation documentary",
+        "airplane cockpit instruments glowing red warning at night",
+        "air traffic control radar screen telemetry dark room",
+        "black box flight recorder forensic investigation lab",
+    ]
+    imgs = []
+    for i, p in enumerate(prompts_img[:5]):
+        ruta_img = f"auto_img_{i}.png"
+        if generar_imagen(p, ruta_img, semilla=100 + i + video_info["numero_clip"] * 17):
+            imgs.append(ruta_img)
+
+    dur_cada = dur_total / max(1, len(imgs))
+    clips = []
+    for idx, img_p in enumerate(imgs):
+        clip_p = f"auto_clip_{idx}.mp4"
+        frames = max(30, int(dur_cada * 30))
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-loop",
+                "1",
+                "-i",
+                img_p,
+                "-vf",
+                f"scale=2100:-2,zoompan=z='min(zoom+0.0007,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=30",
+                "-t",
+                f"{dur_cada:.2f}",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                clip_p,
+            ],
+            check=True,
+            capture_output=True,
+        )
+        clips.append(clip_p)
+
+    with open("auto_concat.txt", "w", encoding="utf-8") as f:
+        for c in clips:
+            f.write(f"file '{c}'\n")
+
+    base_mp4 = "auto_base.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            "auto_concat.txt",
+            "-i",
+            voz_mp3,
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-shortest",
+            base_mp4,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    seleccion = {
+        "start_time": 0.0,
+        "end_time": round(dur_total, 2),
+        "hook_banner": data["hook_banner"],
+        "short_title": data["short_title"],
+        "hook_descripcion": data["hook_descripcion"],
+        "palabras_clave": data.get("palabras_clave", []),
+    }
+    return base_mp4, seleccion, transcripcion
 
 
 def elegir_momento_viral(video_info, transcripcion, rangos_usados):
@@ -560,8 +746,13 @@ def main():
 
     print(f"Procesando Short #{video_info['numero_clip']} de: {video_info['title']} ({video_info['id']})")
     mp4_origen = descargar_video(video_info["id"])
-    transcripcion = transcribir_con_tiempos(mp4_origen)
-    seleccion = elegir_momento_viral(video_info, transcripcion, rangos_usados)
+
+    if mp4_origen:
+        transcripcion = transcribir_con_tiempos(mp4_origen)
+        seleccion = elegir_momento_viral(video_info, transcripcion, rangos_usados)
+    else:
+        mp4_origen, seleccion, transcripcion = preparar_short_autonomo(video_info)
+
     print(f"Clip elegido: {seleccion['start_time']}s -> {seleccion['end_time']}s | {seleccion['short_title']}")
 
     short_mp4 = renderizar_short(mp4_origen, seleccion, transcripcion)
