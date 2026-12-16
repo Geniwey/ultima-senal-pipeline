@@ -1,6 +1,8 @@
 import os
 import re
 import json
+import base64
+import shutil
 import subprocess
 from datetime import datetime, timezone
 import requests
@@ -104,14 +106,53 @@ def buscar_video_candidato(youtube, historial):
     return None, []
 
 
+def _preparar_cookies():
+    raw = (os.environ.get("YT_COOKIES") or "").strip()
+    if not raw:
+        return None
+    ruta = "cookies.txt"
+    try:
+        if "# Netscape" in raw or "\t" in raw or ".youtube.com" in raw:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(raw + "\n")
+        else:
+            decodificado = base64.b64decode(raw).decode("utf-8", errors="ignore")
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(decodificado + "\n")
+        if os.path.exists(ruta) and os.path.getsize(ruta) > 20:
+            return ruta
+    except Exception:
+        pass
+    return None
+
+
 def descargar_video(video_id, salida_mp4="source_video.mp4"):
+    # 1. Intentar descargar copia directa desde GitHub Release (0 bloqueos de YouTube)
+    if shutil.which("gh") and os.environ.get("GH_TOKEN"):
+        res_gh = subprocess.run(
+            ["gh", "release", "download", f"vid-{video_id}", "-p", "*.mp4", "-O", salida_mp4],
+            capture_output=True,
+            text=True,
+        )
+        if res_gh.returncode == 0 and os.path.exists(salida_mp4) and os.path.getsize(salida_mp4) > 100_000:
+            print(f"Vídeo {video_id} obtenido desde GitHub Release sin pasar por YouTube.")
+            return salida_mp4
+
+    # 2. Respaldo con yt-dlp + Deno + cookies (si existen en YT_COOKIES)
     url = f"https://www.youtube.com/watch?v={video_id}"
+    ruta_cookies = _preparar_cookies()
+    flags_extra = []
+    if shutil.which("deno"):
+        flags_extra += ["--js-runtimes", "deno"]
+    if ruta_cookies:
+        flags_extra += ["--cookies", ruta_cookies]
+
     intentos = [
         [
             "yt-dlp",
-            "--geo-bypass",
+            *flags_extra,
             "--extractor-args",
-            "youtube:player_client=ios,android",
+            "youtube:player_client=tv_embedded,web_creator,mweb",
             "-f",
             "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "--merge-output-format",
@@ -122,9 +163,9 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
         ],
         [
             "yt-dlp",
-            "--geo-bypass",
+            *flags_extra,
             "--extractor-args",
-            "youtube:player_client=mweb,tv_embedded",
+            "youtube:player_client=ios,android",
             "-f",
             "best[ext=mp4]/best",
             "-o",
@@ -133,6 +174,7 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
         ],
         [
             "yt-dlp",
+            *flags_extra,
             "-f",
             "best[ext=mp4]/best",
             "-o",
@@ -140,13 +182,23 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
             url,
         ],
     ]
+
     ultimo_error = ""
-    for cmd in intentos:
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode == 0 and os.path.exists(salida_mp4):
-            return salida_mp4
-        ultimo_error = res.stderr
-    raise RuntimeError(f"No se pudo descargar el vídeo {video_id}: {ultimo_error}")
+    try:
+        for cmd in intentos:
+            res = subprocess.run(cmd, capture_output=True, text=True)
+            if res.returncode == 0 and os.path.exists(salida_mp4) and os.path.getsize(salida_mp4) > 100_000:
+                return salida_mp4
+            ultimo_error = res.stderr
+    finally:
+        if ruta_cookies and os.path.exists(ruta_cookies):
+            os.remove(ruta_cookies)
+
+    raise RuntimeError(
+        f"YouTube bloqueó la descarga de {video_id}. "
+        f"Solución rápida: sube el .mp4 a una Release llamada 'vid-{video_id}' en GitHub "
+        f"o añade el secreto YT_COOKIES en Settings -> Secrets -> Actions.\nDetalle: {ultimo_error}"
+    )
 
 
 def transcribir_con_tiempos(video_mp4):
