@@ -109,12 +109,24 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
     intentos = [
         [
             "yt-dlp",
+            "--geo-bypass",
             "--extractor-args",
             "youtube:player_client=ios,android",
             "-f",
             "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
             "--merge-output-format",
             "mp4",
+            "-o",
+            salida_mp4,
+            url,
+        ],
+        [
+            "yt-dlp",
+            "--geo-bypass",
+            "--extractor-args",
+            "youtube:player_client=mweb,tv_embedded",
+            "-f",
+            "best[ext=mp4]/best",
             "-o",
             salida_mp4,
             url,
@@ -128,11 +140,13 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
             url,
         ],
     ]
+    ultimo_error = ""
     for cmd in intentos:
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0 and os.path.exists(salida_mp4):
             return salida_mp4
-    raise RuntimeError(f"No se pudo descargar el vídeo {video_id}: {res.stderr}")
+        ultimo_error = res.stderr
+    raise RuntimeError(f"No se pudo descargar el vídeo {video_id}: {ultimo_error}")
 
 
 def transcribir_con_tiempos(video_mp4):
