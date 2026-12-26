@@ -7,7 +7,7 @@ import subprocess
 from datetime import datetime, timezone
 import requests
 import edge_tts
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageStat
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
@@ -106,8 +106,7 @@ def _listar_modelos_groq():
             mid = m.get("id", "")
             if not mid or m.get("active", True) is False:
                 continue
-            low = mid.lower()
-            if any(b in low for b in bloqueados):
+            if any(b in mid.lower() for b in bloqueados):
                 continue
             encontrados.append(mid)
 
@@ -142,11 +141,10 @@ def _listar_modelos_groq():
         return respaldo
 
 
-def _llamar_groq_json(prompt, temperature=0.4):
+def _llamar_groq_json(prompt, temperature=0.5):
     if not GROQ_API_KEY:
         return None
-    modelos = _listar_modelos_groq()
-    for modelo in modelos[:6]:
+    for modelo in _listar_modelos_groq()[:6]:
         for usar_json_mode in (True, False):
             payload = {
                 "model": modelo,
@@ -169,7 +167,7 @@ def _llamar_groq_json(prompt, temperature=0.4):
                     contenido = resp.json()["choices"][0]["message"]["content"]
                     print(f"[Groq] Respuesta correcta con modelo: {modelo}")
                     return _extraer_json_texto(contenido)
-                print(f"[Groq] {modelo} (json={usar_json_mode}) -> HTTP {resp.status_code}: {resp.text[:250]}")
+                print(f"[Groq] {modelo} (json={usar_json_mode}) -> HTTP {resp.status_code}: {resp.text[:220]}")
                 if resp.status_code in (401, 403):
                     return None
                 if resp.status_code == 400 and usar_json_mode:
@@ -228,7 +226,7 @@ def _listar_modelos_gemini():
         return []
 
 
-def _llamar_gemini_json(prompt, temperature=0.4):
+def _llamar_gemini_json(prompt, temperature=0.5):
     if not GEMINI_API_KEY:
         return None
     for modelo in _listar_modelos_gemini()[:4]:
@@ -266,15 +264,15 @@ def _llamar_gemini_json(prompt, temperature=0.4):
     return None
 
 
-def _llamar_llm_json(prompt, temperature=0.4):
+def _llamar_llm_json(prompt, temperature=0.5):
     res = _llamar_groq_json(prompt, temperature=temperature)
     if res:
         return res
-    print("[Aviso] Ningún modelo de Groq respondió. Intentando respaldo con Gemini...")
+    print("[Aviso] Ningún modelo de Groq respondió. Probando respaldo con Gemini...")
     res = _llamar_gemini_json(prompt, temperature=temperature)
     if res:
         return res
-    print("[Aviso] Ningún LLM respondió. Activando selección determinista de respaldo.")
+    print("[Aviso] Ningún LLM respondió. Usando guion tráiler de respaldo.")
     return None
 
 
@@ -310,7 +308,7 @@ def buscar_video_candidato(youtube, historial):
     for entry in historial.get("shorts_publicados", []):
         vid = entry["source_video_id"]
         conteo_por_video[vid] = conteo_por_video.get(vid, 0) + 1
-        rangos_usados.setdefault(vid, []).append((entry["start_time"], entry["end_time"]))
+        rangos_usados.setdefault(vid, []).append((entry.get("start_time", 0), entry.get("end_time", 0)))
 
     for v in detalles.get("items", []):
         estado = v.get("status", {}).get("privacyStatus")
@@ -344,11 +342,8 @@ def _recuperar_desde_artefacto_actions(video_id, salida_mp4):
         if res_art.returncode != 0:
             return False
 
-        artifacts = json.loads(res_art.stdout).get("artifacts", [])
-        for art in artifacts:
-            if art.get("expired"):
-                continue
-            if "documental" not in art.get("name", "").lower():
+        for art in json.loads(res_art.stdout).get("artifacts", []):
+            if art.get("expired") or "documental" not in art.get("name", "").lower():
                 continue
 
             run_id = str(art["workflow_run"]["id"])
@@ -372,20 +367,14 @@ def _recuperar_desde_artefacto_actions(video_id, salida_mp4):
                     shutil.rmtree(tmp_dir, ignore_errors=True)
                     subprocess.run(
                         [
-                            "gh",
-                            "release",
-                            "create",
-                            f"vid-{video_id}",
-                            salida_mp4,
-                            "--title",
-                            f"Backup {video_id}",
-                            "--notes",
-                            "Cache automático desde artefacto de Actions",
+                            "gh", "release", "create", f"vid-{video_id}", salida_mp4,
+                            "--title", f"Backup {video_id}",
+                            "--notes", "Cache automático desde artefacto de Actions",
                         ],
                         capture_output=True,
                         text=True,
                     )
-                    print(f"Vídeo {video_id} recuperado automáticamente desde artefacto de GitHub (run {run_id}).")
+                    print(f"Vídeo {video_id} recuperado desde artefacto (run {run_id}).")
                     return True
             shutil.rmtree(tmp_dir, ignore_errors=True)
     except Exception as e:
@@ -411,49 +400,51 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
     flags_extra = ["--js-runtimes", "deno"] if shutil.which("deno") else []
     intentos = [
         [
-            "yt-dlp",
-            *flags_extra,
-            "--extractor-args",
-            "youtube:player_client=android_vr",
-            "-f",
-            "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-            "--merge-output-format",
-            "mp4",
-            "-o",
-            salida_mp4,
-            url,
+            "yt-dlp", *flags_extra,
+            "--extractor-args", "youtube:player_client=android_vr",
+            "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "--merge-output-format", "mp4", "-o", salida_mp4, url,
         ],
         [
-            "yt-dlp",
-            *flags_extra,
-            "--extractor-args",
-            "youtube:player_client=mediaconnect,ios",
-            "-f",
-            "best[ext=mp4]/best",
-            "-o",
-            salida_mp4,
-            url,
+            "yt-dlp", *flags_extra,
+            "--extractor-args", "youtube:player_client=mediaconnect,ios",
+            "-f", "best[ext=mp4]/best", "-o", salida_mp4, url,
         ],
     ]
-
     for cmd in intentos:
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode == 0 and os.path.exists(salida_mp4) and os.path.getsize(salida_mp4) > 100_000:
             print(f"Vídeo {video_id} descargado desde YouTube.")
             return salida_mp4
 
-    print(f"Aviso: No hay archivo local ni descarga directa para {video_id}. Activando modo autónomo de respaldo.")
+    print(f"Aviso: sin vídeo fuente para {video_id}. Activando modo visual autónomo.")
     return None
 
 
-def transcribir_audio_groq(audio_mp3):
+def _duracion_media(ruta):
+    res = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", ruta,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return float(res.stdout.strip())
+
+
+def transcribir_audio_groq(ruta_audio):
     if not GROQ_API_KEY:
-        raise RuntimeError("Falta GROQ_API_KEY para transcribir el audio con Whisper.")
-    with open(audio_mp3, "rb") as f:
+        raise RuntimeError("Falta GROQ_API_KEY para transcribir con Whisper.")
+    es_wav = ruta_audio.lower().endswith(".wav")
+    mime = "audio/wav" if es_wav else "audio/mpeg"
+    nombre = "audio.wav" if es_wav else "audio.mp3"
+    with open(ruta_audio, "rb") as f:
         resp = requests.post(
             "https://api.groq.com/openai/v1/audio/transcriptions",
             headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
-            files={"file": ("audio.mp3", f, "audio/mpeg")},
+            files={"file": (nombre, f, mime)},
             data={
                 "model": "whisper-large-v3-turbo",
                 "language": "es",
@@ -466,146 +457,240 @@ def transcribir_audio_groq(audio_mp3):
     return resp.json()
 
 
-def transcribir_con_tiempos(video_mp4):
-    audio_mp3 = "audio_temp.mp3"
+def transcribir_video_fuente(video_mp4):
+    audio_mp3 = "source_audio_tmp.mp3"
     subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-i",
-            video_mp4,
-            "-vn",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-b:a",
-            "48k",
-            audio_mp3,
-        ],
+        ["ffmpeg", "-y", "-i", video_mp4, "-vn", "-ar", "16000", "-ac", "1", "-b:a", "48k", audio_mp3],
         check=True,
         capture_output=True,
     )
     return transcribir_audio_groq(audio_mp3)
 
 
-async def _generar_voz_tts(texto, salida_mp3):
-    com = edge_tts.Communicate(texto, voice="es-ES-AlvaroNeural", rate="+5%")
+async def _generar_voz_tts(texto, salida_mp3, rate="+10%"):
+    com = edge_tts.Communicate(texto, voice="es-ES-AlvaroNeural", rate=rate)
     await com.save(salida_mp3)
 
 
-def _duracion_media(ruta):
-    res = subprocess.run(
+def construir_audio_trailer(narracion_cuerpo, narracion_cta, salida_wav="trailer_voz.wav"):
+    mp3_cuerpo = "voz_cuerpo_tmp.mp3"
+    mp3_cta = "voz_cta_tmp.mp3"
+    asyncio.run(_generar_voz_tts(narracion_cuerpo.strip(), mp3_cuerpo, rate="+10%"))
+    asyncio.run(_generar_voz_tts(narracion_cta.strip(), mp3_cta, rate="+8%"))
+
+    dur_cuerpo = _duracion_media(mp3_cuerpo)
+    pausa = 0.35
+
+    subprocess.run(
         [
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-            ruta,
+            "ffmpeg", "-y",
+            "-i", mp3_cuerpo,
+            "-f", "lavfi", "-t", f"{pausa:.2f}", "-i", "anullsrc=r=24000:cl=mono",
+            "-i", mp3_cta,
+            "-filter_complex",
+            "[0:a]aresample=24000,aformat=channel_layouts=mono[a0];"
+            "[1:a]aresample=24000,aformat=channel_layouts=mono[a1];"
+            "[2:a]aresample=24000,aformat=channel_layouts=mono[a2];"
+            "[a0][a1][a2]concat=n=3:v=0:a=1[aout]",
+            "-map", "[aout]",
+            "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le",
+            salida_wav,
         ],
-        capture_output=True,
-        text=True,
         check=True,
+        capture_output=True,
     )
-    return float(res.stdout.strip())
+    dur_total = _duracion_media(salida_wav)
+    cta_start = round(dur_cuerpo + pausa * 0.5, 2)
+    return salida_wav, round(dur_total, 2), cta_start
 
 
-def preparar_short_autonomo(video_info):
-    from generar_imagen import generar_imagen
-
-    enfoque_por_clip = {
-        1: "ÁNGULO 1 (EL GANCHO / MISTERIO): El inicio desconcertante y la primera anomalía en cabina.",
-        2: "ÁNGULO 2 (CLÍMAX / TENSIÓN MÁXIMA): El momento más crítico del vuelo y las alarmas contradictorias.",
-        3: "ÁNGULO 3 (HALLAZGO DE CAJA NEGRA): El detalle técnico oculto que resolvió la investigación.",
+def crear_guion_trailer_puente(video_info, contexto_texto):
+    angulos = {
+        1: (
+            "ÁNGULO 1 (EL MISTERIO IMPOSIBLE): Abre con la situación más absurda o inquietante del vuelo "
+            "(ej. un avión volando solo, una sola letra mortal, unos sensores ciegos). Da 2 datos de tensión "
+            "y corta justo ANTES de explicar qué pasó dentro o cómo acabó."
+        ),
+        2: (
+            "ÁNGULO 2 (EL SEGUNDO CRÍTICO): Arranca en pleno momento de pánico en cabina o radar. "
+            "Muestra el choque entre lo que creían los pilotos y la realidad, y corta en el pico máximo "
+            "de tensión SIN contar el desenlace ni el rescate."
+        ),
+        3: (
+            "ÁNGULO 3 (LA PISTA DE LA CAJA NEGRA): Plantea la pregunta forense que desconcertó a los "
+            "investigadores después del suceso. Da un adelanto de que el fallo fue algo minúsculo e inesperado, "
+            "pero NO digas cuál fue la causa exacta ni el final."
+        ),
     }
-    enfoque = enfoque_por_clip.get(video_info["numero_clip"], enfoque_por_clip[1])
+    angulo = angulos.get(video_info["numero_clip"], angulos[1])
 
-    prompt = f"""Eres el guionista jefe de Shorts de 'Última Señal', canal documental de investigación aérea.
-Crea un guion autónomo de 40 segundos (entre 95 y 110 palabras en español) sobre este documental:
-TÍTULO: {video_info['title']}
-CONTEXTO: {video_info.get('description', '')[:1200]}
-ENFOQUE: {enfoque}
+    prompt = f"""Eres un director experto en retención de YouTube Shorts cuyo ÚNICO objetivo es convertir espectadores del Short en clics hacia el documental largo.
 
-Responde ÚNICAMENTE con un JSON válido:
+DOCUMENTAL LARGO: "{video_info['title']}"
+DATOS REALES DEL DOCUMENTAL (usa SOLO hechos presentes aquí, NO inventes nada):
+{contexto_texto[:4200]}
+
+MISIÓN:
+{angulo}
+
+REGLAS DE ORO ANTI-DESLIZAMIENTO (OBLIGATORIAS):
+1. "narracion_cuerpo": Entre 52 y 68 palabras en español (aprox 22-27 segundos).
+   - PRIMERA FRASE (0-3s): Golpe directo, paradoja brutal o dato escalofriante con cifra o detalle concreto del caso.
+   - PROHIBIDO empezar con "La tripulación realizó", "En este vídeo", "El día...", "Hoy te cuento", "El vuelo despegó".
+   - PROHIBIDO resolver el misterio, dar la causa final o contar el desenlace del vuelo. DEJA UN BUCLE ABIERTO INSOPORTABLE en la última frase (ej. "Pero cuando se acercaron a la cabina... nadie esperaba lo que vieron." o "Y lo que grabó la caja negra en los últimos segundos lo cambió todo.").
+2. "narracion_cta": EXACTAMENTE 1 frase corta y urgente (10-16 palabras) que empuje a pulsar el vídeo relacionado de YouTube Shorts que aparece abajo.
+   - Ejemplo válido: "Qué pasó realmente en esa cabina lo tienes completo en el vídeo relacionado de aquí abajo."
+   - NO digas "suscríbete" ni "ve al perfil del canal" (demasiada fricción). Solo apunta al VÍDEO RELACIONADO de abajo.
+3. "hook_banner": Titular intriga EN MAYÚSCULAS (máx 4 palabras y máx 24 caracteres). PROHIBIDO poner cosas genéricas como "MISTERIO EN EL CIELO". Debe mencionar el conflicto o una pregunta brutal (ej. "¿QUIÉN VOLABA EL 522?", "3 HORAS SIN PILOTOS", "UN ERROR INVISIBLE").
+4. "short_title": Título con curiosidad sin spoilers ni hashtags (máx 58 caracteres).
+5. "hook_descripcion": 2 frases cortas de intriga sin revelar el final.
+6. "palabras_clave": 6 palabras del guion para destacar en rojo.
+7. "escenas_en": 6 prompts cortos en inglés estilo fotografía documental realista de aviación comercial (solo para respaldo si falta vídeo fuente).
+
+Responde ÚNICAMENTE con JSON válido:
 {{
-  "narracion": "Texto narrado continuo, tenso y documental en español, con gancho fuerte en los primeros 3 segundos",
-  "escenas_en": [
-    "cinematic commercial airliner cockpit warning lights at night, documentary realism",
-    "aviation radar screen displaying abnormal altitude telemetry, dark control room",
-    "commercial passenger jet flying through dark storm clouds over ocean at night",
-    "aircraft sensor close up metallic fuselage, dramatic moody lighting",
-    "orange flight data recorder black box in forensic aviation lab"
-  ],
-  "hook_banner": "TEXTO CORTO EN MAYÚSCULAS (MÁX 4 PALABRAS)",
-  "short_title": "Título viral sin hashtags (máx 58 caracteres)",
-  "hook_descripcion": "2 frases cortas con gancho sobre este caso",
-  "palabras_clave": ["palabra1", "palabra2", "palabra3", "palabra4", "palabra5", "palabra6"]
+  "narracion_cuerpo": "...",
+  "narracion_cta": "...",
+  "hook_banner": "...",
+  "short_title": "...",
+  "hook_descripcion": "...",
+  "palabras_clave": ["...", "...", "...", "...", "...", "..."],
+  "escenas_en": ["...", "...", "...", "...", "...", "..."]
 }}"""
 
-    data = _llamar_llm_json(prompt, temperature=0.45)
-    if not data or not data.get("narracion"):
-        titulo_base = video_info["title"].split(":")[0].strip()[:40]
-        data = {
-            "narracion": (
-                f"Lo que ocurrió en el caso {titulo_base} desconcertó por completo a los controladores aéreos. "
-                f"Durante los primeros minutos, todo parecía bajo control, pero una cadena de fallos y lecturas "
-                f"erróneas convirtió el vuelo en una situación crítica. Cuando los equipos analizaron la caja negra, "
-                f"descubrieron el detalle exacto que nadie había previsto antes del despegue. "
-                f"Tienes el documental completo con la cronología oficial y el análisis técnico en el canal."
-            ),
-            "escenas_en": [
-                "cinematic commercial airliner cockpit warning lights at night, documentary realism",
-                "aviation radar screen displaying abnormal altitude telemetry, dark control room",
-                "commercial passenger jet flying through dark clouds, dramatic moody lighting",
-                "orange flight data recorder black box in forensic aviation lab",
-            ],
-            "hook_banner": "MISTERIO EN EL AIRE",
-            "short_title": f"{titulo_base}: qué ocurrió realmente"[:58],
-            "hook_descripcion": f"Repaso rápido de los momentos clave en {video_info['title']}.",
-            "palabras_clave": ["vuelo", "cabina", "radar", "error", "caja", "negra"],
-        }
+    data = _llamar_llm_json(prompt, temperature=0.55)
+    if data and data.get("narracion_cuerpo") and data.get("narracion_cta"):
+        return data
 
-    voz_mp3 = "voz_autonoma.mp3"
-    asyncio.run(_generar_voz_tts(data["narracion"], voz_mp3))
-    dur_total = _duracion_media(voz_mp3)
-    transcripcion = transcribir_audio_groq(voz_mp3)
+    titulo_corto = video_info["title"].split(":")[0].strip()[:34]
+    banners = {1: "EL ERROR IMPOSIBLE", 2: "NADIE RESPONDÍA", 3: "LO QUE OCULTÓ LA CAJA"}
+    cuerpos = {
+        1: (
+            f"¿Cómo pudo el caso {titulo_corto} terminar así sin que nadie en torre entendiera qué ocurría? "
+            f"En cuestión de minutos las lecturas empezaron a contradecirse y el silencio en cabina lo empeoró todo. "
+            f"Pero lo más inquietante no fue el fallo inicial... sino lo que ocurrió justo después."
+        ),
+        2: (
+            f"Durante los minutos más críticos de {titulo_corto}, las alarmas sonaban mientras nadie encontraba la causa real. "
+            f"Cada decisión dentro de esa cabina acercaba el vuelo al punto de no retorno. "
+            f"Y nadie supo la verdad hasta que abrieron las grabaciones."
+        ),
+        3: (
+            f"Cuando los investigadores analizaron {titulo_corto}, pensaron al principio que era un fallo complejo. "
+            f"Pero al revisar la caja negra apareció un detalle minúsculo que nadie había detectado antes del despegue. "
+            f"Un detalle capaz de cambiar por completo la historia del vuelo."
+        ),
+    }
+    return {
+        "narracion_cuerpo": cuerpos.get(video_info["numero_clip"], cuerpos[1]),
+        "narracion_cta": "El desenlace completo minuto a minuto lo tienes en el vídeo relacionado de aquí abajo.",
+        "hook_banner": banners.get(video_info["numero_clip"], "ARCHIVO SIN RESOLVER"),
+        "short_title": f"{titulo_corto}: lo que no te contaron"[:58],
+        "hook_descripcion": f"¿Qué ocurrió realmente en {titulo_corto}? Reconstrucción basada en la caja negra.",
+        "palabras_clave": ["cabina", "alarma", "silencio", "error", "caja", "negra"],
+        "escenas_en": [
+            "commercial passenger airliner flying above clouds at dusk, cinematic documentary",
+            "dark commercial airliner cockpit instruments glowing subtle lights, realistic photography",
+            "air traffic control radar screen in dark tower room, documentary style",
+            "commercial passenger jet wing over dark ocean storm clouds, realistic",
+            "orange black box flight recorder forensic desk lighting",
+            "commercial airliner silhouette night sky moody documentary",
+        ],
+    }
 
-    prompts_img = data.get("escenas_en") or [
-        "commercial airliner flying at night over dark ocean, aviation documentary",
-        "airplane cockpit instruments glowing red warning at night",
-        "air traffic control radar screen telemetry dark room",
-        "black box flight recorder forensic investigation lab",
-    ]
+
+def _es_parecido(thumb_a, thumb_b):
+    diff = sum(abs(x - y) for x, y in zip(thumb_a, thumb_b)) / float(len(thumb_a))
+    return diff < 14.0
+
+
+def seleccionar_planos_dinamicos(video_mp4, dur_origen, dur_objetivo, numero_clip=1):
+    num_planos = max(5, min(10, int(round(dur_objetivo / 3.8))))
+    margen_fin = 5.0
+    rango_util = max(10.0, dur_origen - margen_fin)
+
+    # Muestreamos 20 puntos repartidos evitando repetir exactamente la secuencia entre clips 1, 2 y 3
+    offset_frac = ((numero_clip - 1) * 0.03) % 0.09
+    candidatos = []
+    for k in range(20):
+        t = (0.04 + offset_frac + (k / 20.0) * 0.88) % 0.94 * rango_util
+        ruta_tmp = f"probe_frame_{k}.jpg"
+        subprocess.run(
+            ["ffmpeg", "-y", "-ss", f"{t:.2f}", "-i", video_mp4, "-frames:v", "1", "-vf", "crop=iw:ih*0.80:0:0,scale=160:90", ruta_tmp],
+            capture_output=True,
+        )
+        if not os.path.exists(ruta_tmp):
+            continue
+        try:
+            with Image.open(ruta_tmp) as im:
+                rgb = im.convert("RGB")
+                gris = rgb.convert("L")
+                sat_mean = ImageStat.Stat(rgb.convert("HSV")).mean[1]
+                luma_stat = ImageStat.Stat(gris)
+                luma_mean, luma_std = luma_stat.mean[0], luma_stat.stddev[0]
+                hist = gris.histogram()
+                pct_oscuro = sum(hist[:28]) / float(gris.width * gris.height)
+                firma = list(gris.resize((16, 9), Image.Resampling.BILINEAR).tobytes())
+
+                # Infografías matplotlib suelen tener fondo casi negro/azul plano (>58% píxeles muy oscuros)
+                if pct_oscuro > 0.58 or luma_std < 28.0:
+                    continue
+                score = luma_std * 1.2 + sat_mean * 0.9 - abs(luma_mean - 105.0) * 0.35
+                candidatos.append((score, t, firma))
+        except Exception:
+            pass
+        finally:
+            if os.path.exists(ruta_tmp):
+                os.remove(ruta_tmp)
+
+    candidatos.sort(key=lambda x: x[0], reverse=True)
+    elegidos = []
+    firmas_elegidas = []
+    for _, t, firma in candidatos:
+        if any(_es_parecido(firma, f_prev) for f_prev in firmas_elegidas):
+            continue
+        elegidos.append(t)
+        firmas_elegidas.append(firma)
+        if len(elegidos) >= num_planos:
+            break
+
+    if len(elegidos) < num_planos:
+        # Si hubo pocos distintos (vídeo corto o muy oscuro), completamos espaciados
+        for k in range(num_planos):
+            if len(elegidos) >= num_planos:
+                break
+            t_fb = (k + 0.5) * (rango_util / num_planos)
+            if all(abs(t_fb - e) > 4.0 for e in elegidos):
+                elegidos.append(t_fb)
+
+    if not elegidos:
+        elegidos = [min(dur_origen - 5.0, i * (rango_util / num_planos)) for i in range(num_planos)]
+
+    return elegidos[:num_planos]
+
+
+def generar_imagenes_autonomas(video_info, escenas_en, dur_total):
+    from generar_imagen import generar_imagen
+
     imgs = []
-    for i, p in enumerate(prompts_img[:5]):
+    for i, p in enumerate((escenas_en or [])[:6]):
         ruta_img = f"auto_img_{i}.png"
-        if generar_imagen(p, ruta_img, semilla=100 + i + video_info["numero_clip"] * 17):
+        if generar_imagen(p, ruta_img, semilla=200 + i + video_info["numero_clip"] * 23):
             imgs.append(ruta_img)
 
-    dur_cada = dur_total / max(1, len(imgs))
+    if not imgs:
+        raise RuntimeError("No se pudieron generar imágenes de respaldo.")
+
+    dur_cada = dur_total / len(imgs)
     clips = []
     for idx, img_p in enumerate(imgs):
-        clip_p = f"auto_clip_{idx}.mp4"
-        frames = max(30, int(dur_cada * 30))
+        clip_p = f"auto_raw_{idx}.mp4"
+        frames = max(30, int(round(dur_cada * 30)))
         subprocess.run(
             [
-                "ffmpeg",
-                "-y",
-                "-loop",
-                "1",
-                "-i",
-                img_p,
-                "-vf",
-                f"scale=2100:-2,zoompan=z='min(zoom+0.0007,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=30",
-                "-t",
-                f"{dur_cada:.2f}",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
+                "ffmpeg", "-y", "-loop", "1", "-i", img_p,
+                "-vf", f"scale=2100:-2,zoompan=z='min(zoom+0.0009,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=30",
+                "-t", f"{dur_cada:.2f}", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                 clip_p,
             ],
             check=True,
@@ -613,201 +698,24 @@ Responde ÚNICAMENTE con un JSON válido:
         )
         clips.append(clip_p)
 
-    with open("auto_concat.txt", "w", encoding="utf-8") as f:
+    with open("auto_concat_raw.txt", "w", encoding="utf-8") as f:
         for c in clips:
             f.write(f"file '{c}'\n")
-
-    base_mp4 = "auto_base.mp4"
+    salida = "auto_source.mp4"
     subprocess.run(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            "auto_concat.txt",
-            "-i",
-            voz_mp3,
-            "-c:v",
-            "copy",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-shortest",
-            base_mp4,
-        ],
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "auto_concat_raw.txt", "-c", "copy", salida],
         check=True,
         capture_output=True,
     )
-
-    seleccion = {
-        "start_time": 0.0,
-        "end_time": round(dur_total, 2),
-        "hook_banner": data.get("hook_banner", "ARCHIVO AÉREO"),
-        "short_title": data.get("short_title", video_info["title"][:58]),
-        "hook_descripcion": data.get("hook_descripcion", video_info["title"]),
-        "palabras_clave": data.get("palabras_clave", []),
-    }
-    return base_mp4, seleccion, transcripcion
-
-
-def _se_solapa(ini, fin, rangos_usados):
-    for a, b in rangos_usados:
-        if min(fin, b) - max(ini, a) > 8.0:
-            return True
-    return False
-
-
-def _seleccionar_clip_respaldo(video_info, transcripcion, rangos_usados):
-    segmentos = transcripcion.get("segments", [])
-    dur_total = float(video_info["duration"])
-    num_clip = video_info["numero_clip"]
-
-    ratios = {1: 0.0, 2: 0.38, 3: 0.68}
-    objetivo_ini = dur_total * ratios.get(num_clip, 0.0)
-
-    def _construir_ventana(idx_ini):
-        s_ini = float(segmentos[idx_ini]["start"])
-        s_fin = float(segmentos[idx_ini]["end"])
-        texto_acum = [segmentos[idx_ini].get("text", "")]
-        j = idx_ini + 1
-        while j < len(segmentos) and (s_fin - s_ini) < 42.0:
-            candidato_fin = float(segmentos[j]["end"])
-            if candidato_fin - s_ini > 56.0:
-                break
-            s_fin = candidato_fin
-            texto_acum.append(segmentos[j].get("text", ""))
-            j += 1
-        if s_fin - s_ini < 25.0:
-            s_fin = min(dur_total, s_ini + 42.0)
-        return round(s_ini, 2), round(s_fin, 2), " ".join(texto_acum)
-
-    start, end, texto_clip = 0.0, min(dur_total, 45.0), ""
-    if segmentos:
-        indices_ord = sorted(
-            range(len(segmentos)),
-            key=lambda i: abs(float(segmentos[i]["start"]) - objetivo_ini),
-        )
-        elegido = None
-        for idx in indices_ord:
-            ini, fin, txt = _construir_ventana(idx)
-            if not _se_solapa(ini, fin, rangos_usados) and (fin - ini) >= 25.0:
-                elegido = (ini, fin, txt)
-                break
-        if elegido is None:
-            elegido = _construir_ventana(indices_ord[0])
-        start, end, texto_clip = elegido
-
-    banners = {1: "EL INICIO DEL FALLO", 2: "MINUTO CRÍTICO", 3: "LA CAJA NEGRA"}
-    sufijos = {1: "el fallo inicial", 2: "el momento crítico", 3: "el hallazgo final"}
-    titulo_corto = video_info["title"].split(":")[0].strip()[:36]
-    palabras = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{5,}", texto_clip.lower())
-    vacias = {"sobre", "entre", "desde", "hasta", "había", "habia", "después", "despues", "porque", "cuando", "donde", "estaba", "todos", "todas", "pero", "como"}
-    claves = []
-    for p in palabras:
-        if p not in vacias and p not in claves:
-            claves.append(p)
-        if len(claves) >= 6:
-            break
-
-    return {
-        "start_time": start,
-        "end_time": end,
-        "hook_banner": banners.get(num_clip, "ARCHIVO AÉREO"),
-        "short_title": f"{titulo_corto}: {sufijos.get(num_clip, 'archivo aéreo')}"[:58],
-        "hook_descripcion": f"Momento clave de la investigación de {titulo_corto}.",
-        "palabras_clave": claves or ["vuelo", "cabina", "alarma", "radar", "caja", "negra"],
-    }
-
-
-def elegir_momento_viral(video_info, transcripcion, rangos_usados):
-    segmentos = transcripcion.get("segments", [])
-    lineas = [f"[{s['start']:.2f}s - {s['end']:.2f}s] {s['text'].strip()}" for s in segmentos]
-    guion_con_tiempos = "\n".join(lineas)
-
-    enfoque_por_clip = {
-        1: "CLIP 1 (EL GANCHO / MISTERIO): El arranque más magnético o la anomalía inicial que atrapa al espectador.",
-        2: "CLIP 2 (CLÍMAX / TENSIÓN MÁXIMA): El momento más crítico en cabina, el fallo fatal o el punto de no retorno.",
-        3: "CLIP 3 (INVESTIGACIÓN / GIRO FINAL): El hallazgo clave de la caja negra o la conclusión impactante.",
-    }
-    enfoque = enfoque_por_clip.get(video_info["numero_clip"], enfoque_por_clip[1])
-    evitar_texto = (
-        ", ".join([f"{a:.1f}s-{b:.1f}s" for a, b in rangos_usados])
-        if rangos_usados
-        else "Ninguno todavía"
-    )
-
-    prompt = f"""Eres el director editorial y editor jefe de Shorts de 'Última Señal', un canal documental de aviación de altísima retención.
-Analiza la transcripción con marcas de tiempo del documental "{video_info['title']}" y selecciona UN único fragmento para convertirlo en un YouTube Short viral.
-
-OBJETIVO DE ESTE CLIP: {enfoque}
-FRANJAS YA USADAS (NO SOLAPAR): {evitar_texto}
-
-REGLAS ESTRICTAS:
-1. Duración ideal: entre 35 y 55 segundos (nunca menos de 30s ni más de 58s).
-2. Usa exactamente los tiempos de inicio y fin de los segmentos disponibles para que ninguna frase quede cortada a la mitad.
-3. El clip debe funcionar por sí solo con un gancho potente en los primeros 3 segundos y un cierre tenso.
-4. Responde ÚNICAMENTE con un JSON válido:
-{{
-  "start_time": 12.40,
-  "end_time": 58.90,
-  "hook_banner": "TEXTO CORTO EN MAYÚSCULAS (MÁX 4 PALABRAS)",
-  "short_title": "Título viral sin hashtags (máx 58 caracteres)",
-  "hook_descripcion": "2 frases cortas con gancho sobre este momento",
-  "palabras_clave": ["palabra1", "palabra2", "palabra3", "palabra4", "palabra5", "palabra6"]
-}}
-
-TRANSCRIPCIÓN:
-{guion_con_tiempos}
-"""
-
-    data = _llamar_llm_json(prompt, temperature=0.4)
-    if not data:
-        return _seleccionar_clip_respaldo(video_info, transcripcion, rangos_usados)
-
-    try:
-        dur_total = float(video_info["duration"])
-        start = max(0.0, float(data["start_time"]))
-        end = min(dur_total, float(data["end_time"]))
-        if start >= dur_total - 20.0:
-            start = max(0.0, dur_total - 45.0)
-        if end - start > 58.0:
-            end = start + 56.0
-        if end - start < 25.0:
-            end = min(dur_total, start + 42.0)
-
-        banner = str(data.get("hook_banner") or "ARCHIVO AÉREO").strip()
-        titulo = str(data.get("short_title") or video_info["title"]).strip()[:58]
-        hook_desc = str(data.get("hook_descripcion") or video_info["title"]).strip()
-        claves = data.get("palabras_clave")
-        if not isinstance(claves, list):
-            claves = []
-        claves = [str(x).strip() for x in claves if str(x).strip()]
-
-        return {
-            "start_time": round(start, 2),
-            "end_time": round(end, 2),
-            "hook_banner": banner,
-            "short_title": titulo,
-            "hook_descripcion": hook_desc,
-            "palabras_clave": claves,
-        }
-    except Exception as e:
-        print(f"[Aviso] Respuesta de selección inválida ({e}). Usando respaldo determinista.")
-        return _seleccionar_clip_respaldo(video_info, transcripcion, rangos_usados)
+    return salida
 
 
 def cargar_fuente(size, bold=True):
     rutas = [
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-        if bold
-        else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
-        if bold
-        else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ]
     for r in rutas:
         if os.path.exists(r):
@@ -815,33 +723,55 @@ def cargar_fuente(size, bold=True):
     return ImageFont.load_default()
 
 
-def generar_overlays_png(hook_banner):
-    hud = Image.new("RGBA", (1080, 260), (0, 0, 0, 0))
+def _ajustar_fuente_ancho(draw, texto, max_ancho, size_inicial, min_size=26):
+    size = size_inicial
+    while size >= min_size:
+        f = cargar_fuente(size, bold=True)
+        bb = draw.textbbox((0, 0), texto, font=f)
+        if (bb[2] - bb[0]) <= max_ancho:
+            return f, bb[2] - bb[0], bb[3] - bb[1]
+        size -= 2
+    f = cargar_fuente(min_size, bold=True)
+    bb = draw.textbbox((0, 0), texto, font=f)
+    return f, bb[2] - bb[0], bb[3] - bb[1]
+
+
+def generar_overlays_png(hook_banner, numero_clip=1):
+    # Cabecera superior (zona segura móvil y=160..400)
+    hud = Image.new("RGBA", (1080, 240), (0, 0, 0, 0))
     draw = ImageDraw.Draw(hud)
 
-    draw.rounded_rectangle([290, 20, 790, 76], radius=28, fill=(15, 17, 22, 225), outline=(229, 37, 37, 255), width=2)
-    draw.ellipse([322, 39, 340, 57], fill=(229, 37, 37, 255))
-    f_tag = cargar_fuente(24, bold=True)
-    draw.text((356, 34), "ÚLTIMA SEÑAL · ARCHIVO", font=f_tag, fill=(240, 240, 245, 255))
+    draw.rounded_rectangle([265, 16, 815, 72], radius=28, fill=(14, 16, 22, 232), outline=(229, 37, 37, 255), width=2)
+    draw.ellipse([296, 35, 314, 53], fill=(229, 37, 37, 255))
+    f_tag = cargar_fuente(23, bold=True)
+    etiqueta_top = f"ÚLTIMA SEÑAL · ARCHIVO #{numero_clip}"
+    bb_tag = draw.textbbox((0, 0), etiqueta_top, font=f_tag)
+    draw.text((330 + max(0, (460 - (bb_tag[2] - bb_tag[0])) // 2), 31), etiqueta_top, font=f_tag, fill=(242, 242, 247, 255))
 
-    texto_banner = hook_banner.upper().strip()[:32]
-    f_hook = cargar_fuente(50, bold=True)
-    bbox = draw.textbbox((0, 0), texto_banner, font=f_hook)
-    tw = bbox[2] - bbox[0]
-    tx = max(40, (1080 - tw) // 2)
-    draw.text((tx + 3, 113), texto_banner, font=f_hook, fill=(0, 0, 0, 210))
+    texto_banner = hook_banner.upper().strip()[:28]
+    f_hook, tw, _ = _ajustar_fuente_ancho(draw, texto_banner, 940, 56, min_size=34)
+    tx = (1080 - tw) // 2
+    draw.text((tx + 3, 114), texto_banner, font=f_hook, fill=(0, 0, 0, 220))
     draw.text((tx, 110), texto_banner, font=f_hook, fill=(255, 255, 255, 255))
     hud.save("hud_top.png")
 
-    cta = Image.new("RGBA", (1080, 140), (0, 0, 0, 0))
-    draw_cta = ImageDraw.Draw(cta)
-    draw_cta.rounded_rectangle([215, 25, 865, 92], radius=32, fill=(15, 17, 22, 215), outline=(255, 255, 255, 70), width=2)
-    f_cta = cargar_fuente(27, bold=True)
-    label = "▼  DOCUMENTAL COMPLETO EN EL CANAL"
-    bb = draw_cta.textbbox((0, 0), label, font=f_cta)
-    cx = (1080 - (bb[2] - bb[0])) // 2
-    draw_cta.text((cx, 43), label, font=f_cta, fill=(245, 245, 245, 255))
-    cta.save("cta_bottom.png")
+    # Barra inferior discreta mientras dura el misterio (y=1420..1530, justo sobre UI de YouTube)
+    cta_n = Image.new("RGBA", (1080, 110), (0, 0, 0, 0))
+    dn = ImageDraw.Draw(cta_n)
+    dn.rounded_rectangle([120, 18, 960, 90], radius=36, fill=(14, 16, 22, 220), outline=(255, 255, 255, 95), width=2)
+    txt_n = "▼  CASO COMPLETO EN EL VÍDEO DE ABAJO"
+    fn, twn, thn = _ajustar_fuente_ancho(dn, txt_n, 780, 27, min_size=20)
+    dn.text(((1080 - twn) // 2, 18 + (72 - thn) // 2 - 2), txt_n, font=fn, fill=(240, 240, 245, 255))
+    cta_n.save("cta_normal.png")
+
+    # Barra inferior ROJA urgente en los últimos segundos al sonar el CTA puente
+    cta_u = Image.new("RGBA", (1080, 110), (0, 0, 0, 0))
+    du = ImageDraw.Draw(cta_u)
+    du.rounded_rectangle([90, 14, 990, 94], radius=40, fill=(220, 30, 30, 248), outline=(255, 255, 255, 235), width=3)
+    txt_u = "▼  PULSA «VÍDEO RELACIONADO» AQUÍ ABAJO"
+    fu, twu, thu = _ajustar_fuente_ancho(du, txt_u, 840, 29, min_size=20)
+    du.text(((1080 - twu) // 2, 14 + (80 - thu) // 2 - 2), txt_u, font=fu, fill=(255, 255, 255, 255))
+    cta_u.save("cta_urgente.png")
 
 
 def formato_tiempo_ass(segundos):
@@ -881,8 +811,7 @@ def extraer_palabras(transcripcion, start_time, end_time):
         palabras = seg.get("text", "").strip().split()
         if not palabras:
             continue
-        dur_seg = max(0.2, se - ss)
-        paso = dur_seg / len(palabras)
+        paso = max(0.2, se - ss) / len(palabras)
         for idx, p in enumerate(palabras):
             ws = ss + idx * paso
             we = ws + paso
@@ -897,31 +826,49 @@ def extraer_palabras(transcripcion, start_time, end_time):
     return filtradas
 
 
-def generar_subtitulos_ass(transcripcion, start_time, end_time, palabras_clave, ruta_ass="subtitulos.ass"):
-    filtradas = extraer_palabras(transcripcion, start_time, end_time)
+def _agrupar_bloques_cortos(palabras, max_palabras=2, max_chars=17):
+    bloques = []
+    actual = []
+    for w in palabras:
+        txt = w["word"].strip()
+        if not txt:
+            continue
+        if not actual:
+            actual = [w]
+            continue
+        propuesta = " ".join(x["word"] for x in actual) + " " + txt
+        if len(actual) < max_palabras and len(propuesta) <= max_chars:
+            actual.append(w)
+        else:
+            bloques.append(actual)
+            actual = [w]
+    if actual:
+        bloques.append(actual)
+    return bloques
+
+
+def generar_subtitulos_ass(transcripcion, duracion, palabras_clave, ruta_ass="subtitulos.ass"):
+    filtradas = extraer_palabras(transcripcion, 0.0, duracion)
+    bloques = _agrupar_bloques_cortos(filtradas, max_palabras=2, max_chars=17)
     claves_set = {re.sub(r"[^\wáéíóúüñ]", "", p.lower()) for p in palabras_clave}
 
     cabecera = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
 PlayResY: 1920
-WrapStyle: 2
+WrapStyle: 0
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Karaoke,DejaVu Sans,68,&H00FFFFFF,&H0000B8FF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,6,3,2,60,60,430,1
+Style: Karaoke,DejaVu Sans,54,&H00FFFFFF,&H0000B8FF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,5,3,2,80,80,550,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
     eventos = []
-    tam_bloque = 3
-    for i in range(0, len(filtradas), tam_bloque):
-        bloque = filtradas[i : i + tam_bloque]
-        if not bloque:
-            continue
+    for bloque in bloques:
         for idx_activo, w_act in enumerate(bloque):
             t_ini = w_act["start"]
             t_fin = bloque[idx_activo + 1]["start"] if idx_activo + 1 < len(bloque) else w_act["end"]
@@ -934,70 +881,104 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 limpia = re.sub(r"[^\wáéíóúüñ]", "", palabra_txt.lower())
                 if j == idx_activo:
                     color = "&H003333FF&" if limpia in claves_set else "&H0000B8FF&"
-                    partes_texto.append(f"{{\\c{color}\\fscx110\\fscy110}}{palabra_txt}{{\\fscx100\\fscy100\\c&H00FFFFFF&}}")
+                    partes_texto.append(f"{{\\c{color}\\fscx108\\fscy108}}{palabra_txt}{{\\fscx100\\fscy100\\c&H00FFFFFF&}}")
                 else:
                     partes_texto.append(palabra_txt)
 
-            linea_ass = f"Dialogue: 0,{formato_tiempo_ass(t_ini)},{formato_tiempo_ass(t_fin)},Karaoke,,0,0,0,,{' '.join(partes_texto)}"
-            eventos.append(linea_ass)
+            eventos.append(
+                f"Dialogue: 0,{formato_tiempo_ass(t_ini)},{formato_tiempo_ass(t_fin)},Karaoke,,0,0,0,,{' '.join(partes_texto)}"
+            )
 
     with open(ruta_ass, "w", encoding="utf-8") as f:
         f.write(cabecera + "\n".join(eventos) + "\n")
 
 
-def renderizar_short(video_mp4, seleccion, transcripcion, salida_short="short_final.mp4"):
-    start = seleccion["start_time"]
-    end = seleccion["end_time"]
-    duracion = max(1.0, round(end - start, 2))
+def renderizar_short_trailer(
+    video_mp4,
+    timestamps_planos,
+    voz_wav,
+    duracion,
+    cta_start,
+    seleccion,
+    transcripcion,
+    numero_clip=1,
+    recortar_abajo=True,
+    salida_short="short_final.mp4",
+):
+    duracion = max(4.0, round(duracion, 2))
+    cta_start = max(1.0, min(duracion - 1.5, round(cta_start, 2)))
 
-    generar_overlays_png(seleccion["hook_banner"])
-    generar_subtitulos_ass(transcripcion, start, end, seleccion.get("palabras_clave", []))
+    dur_clip = duracion / max(1, len(timestamps_planos))
+    dur_origen = _duracion_media(video_mp4)
+    filtro_crop = "crop=iw:ih*0.80:0:0," if recortar_abajo else ""
 
-    filtro_complejo = (
-        f"[0:v]trim=start={start}:end={end},setpts=PTS-STARTPTS[vtrim];"
-        f"[vtrim]split=2[vbg][vfg];"
-        f"[vbg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=38,eq=brightness=-0.22:saturation=1.15[bg];"
-        f"[vfg]scale=-2:810,crop=1080:810:(iw-1080)/2:0,pad=1080:818:0:4:color=#CC1F1F[fg];"
-        f"[bg][fg]overlay=0:430[v1];"
-        f"[v1][1:v]overlay=0:130[v2];"
-        f"[v2]drawbox=x=0:y=1248:w='iw*(t/{duracion})':h=8:color=#E52525@0.95:t=fill[v3];"
-        f"[v3][2:v]overlay=0:1620[v4];"
-        f"[v4]ass=subtitulos.ass[vout];"
-        f"[0:a]atrim=start={start}:end={end},asetpts=PTS-STARTPTS,loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+    clips_vert = []
+    for idx, ts in enumerate(timestamps_planos):
+        ts_seguro = max(0.0, min(max(0.0, dur_origen - dur_clip - 0.5), ts))
+        clip_out = f"vert_slice_{idx}.mp4"
+        filtro_slice = (
+            f"[0:v]{filtro_crop}fps=30,split=2[vbg][vfg];"
+            f"[vbg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=38,eq=brightness=-0.26:saturation=1.12[bg];"
+            f"[vfg]scale=1080:780:force_original_aspect_ratio=increase,crop=1080:780,pad=1080:788:0:4:color=#CC1F1F[fg];"
+            f"[bg][fg]overlay=0:415,setsar=1[vout]"
+        )
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-ss", f"{ts_seguro:.2f}", "-i", video_mp4,
+                "-t", f"{dur_clip:.2f}", "-an",
+                "-filter_complex", filtro_slice,
+                "-map", "[vout]",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-r", "30", "-pix_fmt", "yuv420p",
+                clip_out,
+            ],
+            check=True,
+            capture_output=True,
+        )
+        clips_vert.append(clip_out)
+
+    with open("montage_concat.txt", "w", encoding="utf-8") as f:
+        for c in clips_vert:
+            f.write(f"file '{c}'\n")
+
+    montage_mp4 = "montage_vert.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "montage_concat.txt", "-c", "copy", montage_mp4],
+        check=True,
+        capture_output=True,
     )
 
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        video_mp4,
-        "-i",
-        "hud_top.png",
-        "-i",
-        "cta_bottom.png",
-        "-filter_complex",
-        filtro_complejo,
-        "-map",
-        "[vout]",
-        "-map",
-        "[aout]",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "20",
-        "-r",
-        "30",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        salida_short,
-    ]
-    subprocess.run(cmd, check=True)
+    generar_overlays_png(seleccion["hook_banner"], numero_clip=numero_clip)
+    generar_subtitulos_ass(transcripcion, duracion, seleccion.get("palabras_clave", []))
+
+    filtro_final = (
+        f"[0:v][1:v]overlay=0:160[v1];"
+        f"[v1]drawbox=x=0:y=1203:w='iw*(t/{duracion})':h=8:color=#E52525@0.95:t=fill[v2];"
+        f"[v2][2:v]overlay=0:1420:enable='lt(t,{cta_start})'[v3];"
+        f"[v3][3:v]overlay=0:1420:enable='gte(t,{cta_start})'[v4];"
+        f"[v4]ass=subtitulos.ass[vout];"
+        f"[4:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+    )
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-i", montage_mp4,
+            "-i", "hud_top.png",
+            "-i", "cta_normal.png",
+            "-i", "cta_urgente.png",
+            "-i", voz_wav,
+            "-filter_complex", filtro_final,
+            "-map", "[vout]",
+            "-map", "[aout]",
+            "-t", f"{duracion:.2f}",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+            "-r", "30", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k",
+            salida_short,
+        ],
+        check=True,
+    )
     return salida_short
 
 
@@ -1044,25 +1025,59 @@ def main():
     youtube = obtener_cliente_youtube()
     historial = cargar_historial()
 
-    video_info, rangos_usados = buscar_video_candidato(youtube, historial)
+    video_info, _ = buscar_video_candidato(youtube, historial)
     if not video_info:
         print("No hay documentales largos públicos nuevos con cupo disponible para Shorts. Saliendo sin errores.")
         return
 
-    print(f"Procesando Short #{video_info['numero_clip']} de: {video_info['title']} ({video_info['id']})")
+    print(f"Procesando Tráiler Short #{video_info['numero_clip']} de: {video_info['title']} ({video_info['id']})")
     mp4_origen = descargar_video(video_info["id"])
 
+    contexto_texto = video_info.get("description", "")
     if mp4_origen:
-        transcripcion = transcribir_con_tiempos(mp4_origen)
-        seleccion = elegir_momento_viral(video_info, transcripcion, rangos_usados)
+        trans_origen = transcribir_video_fuente(mp4_origen)
+        texto_trans = " ".join(s.get("text", "").strip() for s in trans_origen.get("segments", []))
+        if texto_trans:
+            contexto_texto = texto_trans
+
+    seleccion = crear_guion_trailer_puente(video_info, contexto_texto)
+    voz_wav, duracion, cta_start = construir_audio_trailer(
+        seleccion["narracion_cuerpo"],
+        seleccion["narracion_cta"],
+    )
+    trans_trailer = transcribir_audio_groq(voz_wav)
+
+    if mp4_origen:
+        dur_origen = _duracion_media(mp4_origen)
+        timestamps = seleccionar_planos_dinamicos(
+            mp4_origen,
+            dur_origen,
+            duracion,
+            numero_clip=video_info["numero_clip"],
+        )
+        video_base = mp4_origen
+        recortar_abajo = True
     else:
-        mp4_origen, seleccion, transcripcion = preparar_short_autonomo(video_info)
+        video_base = generar_imagenes_autonomas(video_info, seleccion.get("escenas_en"), duracion)
+        dur_base = _duracion_media(video_base)
+        n_imgs = max(4, min(6, len(seleccion.get("escenas_en") or [])))
+        timestamps = [i * (dur_base / n_imgs) for i in range(n_imgs)]
+        recortar_abajo = False
 
-    print(f"Clip elegido: {seleccion['start_time']}s -> {seleccion['end_time']}s | {seleccion['short_title']}")
-
-    short_mp4 = renderizar_short(mp4_origen, seleccion, transcripcion)
+    print(f"Short tráiler: {duracion}s (CTA rojo en {cta_start}s) | {seleccion['hook_banner']} | {seleccion['short_title']}")
+    short_mp4 = renderizar_short_trailer(
+        video_base,
+        timestamps,
+        voz_wav,
+        duracion,
+        cta_start,
+        seleccion,
+        trans_trailer,
+        numero_clip=video_info["numero_clip"],
+        recortar_abajo=recortar_abajo,
+    )
     short_id = subir_short_youtube(youtube, short_mp4, video_info, seleccion)
-    print(f"Short publicado correctamente: https://youtube.com/shorts/{short_id}")
+    print(f"Short tráiler publicado correctamente: https://youtube.com/shorts/{short_id}")
 
     historial["shorts_publicados"].append(
         {
@@ -1070,9 +1085,10 @@ def main():
             "source_video_id": video_info["id"],
             "source_title": video_info["title"],
             "clip_number": video_info["numero_clip"],
-            "start_time": seleccion["start_time"],
-            "end_time": seleccion["end_time"],
+            "start_time": 0.0,
+            "end_time": duracion,
             "short_title": seleccion["short_title"],
+            "mode": "trailer_puente",
             "published_at": datetime.now(timezone.utc).isoformat(),
         }
     )
