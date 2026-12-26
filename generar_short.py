@@ -15,7 +15,8 @@ from googleapiclient.http import MediaFileUpload
 
 HISTORIAL_PATH = "shorts_historial.json"
 MAX_SHORTS_POR_VIDEO = 3
-GROQ_API_KEY = os.environ["GROQ_API_KEY"]
+GROQ_API_KEY = (os.environ.get("GROQ_API_KEY") or "").strip()
+GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
 
 
 def obtener_cliente_youtube():
@@ -54,6 +55,227 @@ def iso_a_segundos(duracion_iso):
     minutos = int(match.group(2) or 0)
     segundos = int(match.group(3) or 0)
     return horas * 3600 + minutos * 60 + segundos
+
+
+def _extraer_json_texto(texto):
+    texto = (texto or "").strip()
+    try:
+        return json.loads(texto)
+    except Exception:
+        pass
+    limpio = re.sub(r"^```(?:json)?\s*", "", texto, flags=re.IGNORECASE)
+    limpio = re.sub(r"\s*```$", "", limpio).strip()
+    try:
+        return json.loads(limpio)
+    except Exception:
+        pass
+    inicio = texto.find("{")
+    if inicio != -1:
+        obj, _ = json.JSONDecoder().raw_decode(texto[inicio:])
+        if isinstance(obj, dict):
+            return obj
+    raise ValueError(f"No se pudo extraer JSON válido: {texto[:200]}")
+
+
+def _listar_modelos_groq():
+    respaldo = [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3-32b",
+    ]
+    if not GROQ_API_KEY:
+        return []
+    try:
+        r = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+            timeout=20,
+        )
+        if r.status_code != 200:
+            print(f"[Groq] Error listando modelos -> HTTP {r.status_code}: {r.text[:250]}")
+            return respaldo
+
+        bloqueados = (
+            "whisper", "tts", "playai", "orpheus", "guard", "embed",
+            "rerank", "moderation", "audio", "transcri", "speech",
+            "image", "flux", "sdxl", "llava", "compound",
+        )
+        encontrados = []
+        for m in r.json().get("data", []):
+            mid = m.get("id", "")
+            if not mid or m.get("active", True) is False:
+                continue
+            low = mid.lower()
+            if any(b in low for b in bloqueados):
+                continue
+            encontrados.append(mid)
+
+        if not encontrados:
+            return respaldo
+
+        def _prioridad(mid):
+            low = mid.lower()
+            if low == "llama-3.3-70b-versatile":
+                return (0, mid)
+            if "gpt-oss-120b" in low:
+                return (1, mid)
+            if "70b" in low and "llama" in low:
+                return (2, mid)
+            if "qwen" in low and "32b" in low:
+                return (3, mid)
+            if "gpt-oss-20b" in low:
+                return (4, mid)
+            if "llama-4" in low:
+                return (5, mid)
+            if "llama-3.1-8b" in low:
+                return (6, mid)
+            if any(k in low for k in ("llama", "qwen", "gpt-oss", "mixtral", "deepseek", "gemma", "kimi")):
+                return (7, mid)
+            return (8, mid)
+
+        encontrados.sort(key=_prioridad)
+        print(f"[Groq] Modelos activos detectados: {', '.join(encontrados[:6])}")
+        return encontrados
+    except Exception as e:
+        print(f"[Groq] Aviso consultando /models: {e}")
+        return respaldo
+
+
+def _llamar_groq_json(prompt, temperature=0.4):
+    if not GROQ_API_KEY:
+        return None
+    modelos = _listar_modelos_groq()
+    for modelo in modelos[:6]:
+        for usar_json_mode in (True, False):
+            payload = {
+                "model": modelo,
+                "temperature": temperature,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+            if usar_json_mode:
+                payload["response_format"] = {"type": "json_object"}
+            try:
+                resp = requests.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {GROQ_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                    timeout=60,
+                )
+                if resp.status_code == 200:
+                    contenido = resp.json()["choices"][0]["message"]["content"]
+                    print(f"[Groq] Respuesta correcta con modelo: {modelo}")
+                    return _extraer_json_texto(contenido)
+                print(f"[Groq] {modelo} (json={usar_json_mode}) -> HTTP {resp.status_code}: {resp.text[:250]}")
+                if resp.status_code in (401, 403):
+                    return None
+                if resp.status_code == 400 and usar_json_mode:
+                    continue
+                break
+            except Exception as e:
+                print(f"[Groq] Error con {modelo} (json={usar_json_mode}): {e}")
+                if usar_json_mode:
+                    continue
+                break
+    return None
+
+
+def _listar_modelos_gemini():
+    if not GEMINI_API_KEY:
+        return []
+    try:
+        r = requests.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
+            timeout=20,
+        )
+        if r.status_code != 200:
+            print(f"[Gemini] Error listando modelos -> HTTP {r.status_code}: {r.text[:200]}")
+            return []
+
+        bloqueados = (
+            "embedding", "aqa", "imagen", "veo", "tts", "audio",
+            "robotics", "computer-use", "image", "learnlm",
+        )
+        candidatos = []
+        for m in r.json().get("models", []):
+            nombre = m.get("name", "")
+            metodos = m.get("supportedGenerationMethods", [])
+            if not nombre or "generateContent" not in metodos:
+                continue
+            low = nombre.lower()
+            if "gemini" not in low or any(b in low for b in bloqueados):
+                continue
+            candidatos.append(nombre)
+
+        def _prioridad_gemini(n):
+            low = n.lower()
+            grupo = (
+                0 if ("flash" in low and "lite" not in low and "exp" not in low and "thinking" not in low)
+                else 1 if "flash" in low
+                else 2
+            )
+            match_ver = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
+            version = -float(match_ver.group(1)) if match_ver else 0.0
+            return (grupo, version, n)
+
+        candidatos.sort(key=_prioridad_gemini)
+        return candidatos
+    except Exception as e:
+        print(f"[Gemini] Aviso listando modelos: {e}")
+        return []
+
+
+def _llamar_gemini_json(prompt, temperature=0.4):
+    if not GEMINI_API_KEY:
+        return None
+    for modelo in _listar_modelos_gemini()[:4]:
+        nombre_api = modelo if modelo.startswith("models/") else f"models/{modelo}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/{nombre_api}:generateContent?key={GEMINI_API_KEY}"
+        for usar_mime_json in (True, False):
+            gen_cfg = {"temperature": temperature}
+            if usar_mime_json:
+                gen_cfg["responseMimeType"] = "application/json"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg,
+            }
+            try:
+                resp = requests.post(url, json=payload, timeout=60)
+                if resp.status_code == 200:
+                    cands = resp.json().get("candidates", [])
+                    if cands:
+                        partes = cands[0].get("content", {}).get("parts", [])
+                        texto = "".join(p.get("text", "") for p in partes if isinstance(p, dict))
+                        if texto.strip():
+                            print(f"[Gemini] Respuesta correcta con modelo: {nombre_api}")
+                            return _extraer_json_texto(texto)
+                print(f"[Gemini] {nombre_api} (json={usar_mime_json}) -> HTTP {resp.status_code}: {resp.text[:220]}")
+                if resp.status_code in (401, 403):
+                    return None
+                if resp.status_code == 400 and usar_mime_json:
+                    continue
+                break
+            except Exception as e:
+                print(f"[Gemini] Error con {nombre_api}: {e}")
+                if usar_mime_json:
+                    continue
+                break
+    return None
+
+
+def _llamar_llm_json(prompt, temperature=0.4):
+    res = _llamar_groq_json(prompt, temperature=temperature)
+    if res:
+        return res
+    print("[Aviso] Ningún modelo de Groq respondió. Intentando respaldo con Gemini...")
+    res = _llamar_gemini_json(prompt, temperature=temperature)
+    if res:
+        return res
+    print("[Aviso] Ningún LLM respondió. Activando selección determinista de respaldo.")
+    return None
 
 
 def buscar_video_candidato(youtube, historial):
@@ -172,7 +394,6 @@ def _recuperar_desde_artefacto_actions(video_id, salida_mp4):
 
 
 def descargar_video(video_id, salida_mp4="source_video.mp4"):
-    # Capa 1: GitHub Release creada automáticamente al subir el documental
     if shutil.which("gh") and os.environ.get("GH_TOKEN"):
         res_gh = subprocess.run(
             ["gh", "release", "download", f"vid-{video_id}", "-p", "*.mp4", "-O", salida_mp4],
@@ -183,11 +404,9 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
             print(f"Vídeo {video_id} obtenido desde GitHub Release.")
             return salida_mp4
 
-    # Capa 2: Artefactos guardados en ejecuciones anteriores de GitHub Actions
     if _recuperar_desde_artefacto_actions(video_id, salida_mp4):
         return salida_mp4
 
-    # Capa 3: Descarga directa con yt-dlp + Deno
     url = f"https://www.youtube.com/watch?v={video_id}"
     flags_extra = ["--js-runtimes", "deno"] if shutil.which("deno") else []
     intentos = [
@@ -223,12 +442,13 @@ def descargar_video(video_id, salida_mp4="source_video.mp4"):
             print(f"Vídeo {video_id} descargado desde YouTube.")
             return salida_mp4
 
-    # Capa 4: Devuelve None para activar la generación autónoma sin depender de descarga
     print(f"Aviso: No hay archivo local ni descarga directa para {video_id}. Activando modo autónomo de respaldo.")
     return None
 
 
 def transcribir_audio_groq(audio_mp3):
+    if not GROQ_API_KEY:
+        raise RuntimeError("Falta GROQ_API_KEY para transcribir el audio con Whisper.")
     with open(audio_mp3, "rb") as f:
         resp = requests.post(
             "https://api.groq.com/openai/v1/audio/transcriptions",
@@ -316,7 +536,7 @@ Responde ÚNICAMENTE con un JSON válido:
     "cinematic commercial airliner cockpit warning lights at night, documentary realism",
     "aviation radar screen displaying abnormal altitude telemetry, dark control room",
     "commercial passenger jet flying through dark storm clouds over ocean at night",
-    "aircraft pitot tube sensor close up metallic fuselage, dramatic moody lighting",
+    "aircraft sensor close up metallic fuselage, dramatic moody lighting",
     "orange flight data recorder black box in forensic aviation lab"
   ],
   "hook_banner": "TEXTO CORTO EN MAYÚSCULAS (MÁX 4 PALABRAS)",
@@ -325,19 +545,28 @@ Responde ÚNICAMENTE con un JSON válido:
   "palabras_clave": ["palabra1", "palabra2", "palabra3", "palabra4", "palabra5", "palabra6"]
 }}"""
 
-    resp = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
-        json={
-            "model": "llama-3.3-70b-versatile",
-            "temperature": 0.45,
-            "response_format": {"type": "json_object"},
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=60,
-    )
-    resp.raise_for_status()
-    data = json.loads(resp.json()["choices"][0]["message"]["content"])
+    data = _llamar_llm_json(prompt, temperature=0.45)
+    if not data or not data.get("narracion"):
+        titulo_base = video_info["title"].split(":")[0].strip()[:40]
+        data = {
+            "narracion": (
+                f"Lo que ocurrió en el caso {titulo_base} desconcertó por completo a los controladores aéreos. "
+                f"Durante los primeros minutos, todo parecía bajo control, pero una cadena de fallos y lecturas "
+                f"erróneas convirtió el vuelo en una situación crítica. Cuando los equipos analizaron la caja negra, "
+                f"descubrieron el detalle exacto que nadie había previsto antes del despegue. "
+                f"Tienes el documental completo con la cronología oficial y el análisis técnico en el canal."
+            ),
+            "escenas_en": [
+                "cinematic commercial airliner cockpit warning lights at night, documentary realism",
+                "aviation radar screen displaying abnormal altitude telemetry, dark control room",
+                "commercial passenger jet flying through dark clouds, dramatic moody lighting",
+                "orange flight data recorder black box in forensic aviation lab",
+            ],
+            "hook_banner": "MISTERIO EN EL AIRE",
+            "short_title": f"{titulo_base}: qué ocurrió realmente"[:58],
+            "hook_descripcion": f"Repaso rápido de los momentos clave en {video_info['title']}.",
+            "palabras_clave": ["vuelo", "cabina", "radar", "error", "caja", "negra"],
+        }
 
     voz_mp3 = "voz_autonoma.mp3"
     asyncio.run(_generar_voz_tts(data["narracion"], voz_mp3))
@@ -417,12 +646,81 @@ Responde ÚNICAMENTE con un JSON válido:
     seleccion = {
         "start_time": 0.0,
         "end_time": round(dur_total, 2),
-        "hook_banner": data["hook_banner"],
-        "short_title": data["short_title"],
-        "hook_descripcion": data["hook_descripcion"],
+        "hook_banner": data.get("hook_banner", "ARCHIVO AÉREO"),
+        "short_title": data.get("short_title", video_info["title"][:58]),
+        "hook_descripcion": data.get("hook_descripcion", video_info["title"]),
         "palabras_clave": data.get("palabras_clave", []),
     }
     return base_mp4, seleccion, transcripcion
+
+
+def _se_solapa(ini, fin, rangos_usados):
+    for a, b in rangos_usados:
+        if min(fin, b) - max(ini, a) > 8.0:
+            return True
+    return False
+
+
+def _seleccionar_clip_respaldo(video_info, transcripcion, rangos_usados):
+    segmentos = transcripcion.get("segments", [])
+    dur_total = float(video_info["duration"])
+    num_clip = video_info["numero_clip"]
+
+    ratios = {1: 0.0, 2: 0.38, 3: 0.68}
+    objetivo_ini = dur_total * ratios.get(num_clip, 0.0)
+
+    def _construir_ventana(idx_ini):
+        s_ini = float(segmentos[idx_ini]["start"])
+        s_fin = float(segmentos[idx_ini]["end"])
+        texto_acum = [segmentos[idx_ini].get("text", "")]
+        j = idx_ini + 1
+        while j < len(segmentos) and (s_fin - s_ini) < 42.0:
+            candidato_fin = float(segmentos[j]["end"])
+            if candidato_fin - s_ini > 56.0:
+                break
+            s_fin = candidato_fin
+            texto_acum.append(segmentos[j].get("text", ""))
+            j += 1
+        if s_fin - s_ini < 25.0:
+            s_fin = min(dur_total, s_ini + 42.0)
+        return round(s_ini, 2), round(s_fin, 2), " ".join(texto_acum)
+
+    start, end, texto_clip = 0.0, min(dur_total, 45.0), ""
+    if segmentos:
+        indices_ord = sorted(
+            range(len(segmentos)),
+            key=lambda i: abs(float(segmentos[i]["start"]) - objetivo_ini),
+        )
+        elegido = None
+        for idx in indices_ord:
+            ini, fin, txt = _construir_ventana(idx)
+            if not _se_solapa(ini, fin, rangos_usados) and (fin - ini) >= 25.0:
+                elegido = (ini, fin, txt)
+                break
+        if elegido is None:
+            elegido = _construir_ventana(indices_ord[0])
+        start, end, texto_clip = elegido
+
+    banners = {1: "EL INICIO DEL FALLO", 2: "MINUTO CRÍTICO", 3: "LA CAJA NEGRA"}
+    sufijos = {1: "el fallo inicial", 2: "el momento crítico", 3: "el hallazgo final"}
+    titulo_corto = video_info["title"].split(":")[0].strip()[:36]
+    palabras = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{5,}", texto_clip.lower())
+    vacias = {"sobre", "entre", "desde", "hasta", "había", "habia", "después", "despues", "porque", "cuando", "donde", "estaba", "todos", "todas", "pero", "como"}
+    claves = []
+    for p in palabras:
+        if p not in vacias and p not in claves:
+            claves.append(p)
+        if len(claves) >= 6:
+            break
+
+    return {
+        "start_time": start,
+        "end_time": end,
+        "hook_banner": banners.get(num_clip, "ARCHIVO AÉREO"),
+        "short_title": f"{titulo_corto}: {sufijos.get(num_clip, 'archivo aéreo')}"[:58],
+        "hook_descripcion": f"Momento clave de la investigación de {titulo_corto}.",
+        "palabras_clave": claves or ["vuelo", "cabina", "alarma", "radar", "caja", "negra"],
+    }
 
 
 def elegir_momento_viral(video_info, transcripcion, rangos_usados):
@@ -466,33 +764,40 @@ TRANSCRIPCIÓN:
 {guion_con_tiempos}
 """
 
-    resp = requests.post(
-        "https://api.groq.com/openai/v1/chat/completions",
-        headers={
-            "Authorization": f"Bearer {GROQ_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": "llama-3.3-70b-versatile",
-            "temperature": 0.4,
-            "response_format": {"type": "json_object"},
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=60,
-    )
-    resp.raise_for_status()
-    data = json.loads(resp.json()["choices"][0]["message"]["content"])
+    data = _llamar_llm_json(prompt, temperature=0.4)
+    if not data:
+        return _seleccionar_clip_respaldo(video_info, transcripcion, rangos_usados)
 
-    start = float(data["start_time"])
-    end = float(data["end_time"])
-    if end - start > 58.0:
-        end = start + 56.0
-    if end - start < 25.0:
-        end = min(float(video_info["duration"]), start + 42.0)
+    try:
+        dur_total = float(video_info["duration"])
+        start = max(0.0, float(data["start_time"]))
+        end = min(dur_total, float(data["end_time"]))
+        if start >= dur_total - 20.0:
+            start = max(0.0, dur_total - 45.0)
+        if end - start > 58.0:
+            end = start + 56.0
+        if end - start < 25.0:
+            end = min(dur_total, start + 42.0)
 
-    data["start_time"] = round(start, 2)
-    data["end_time"] = round(end, 2)
-    return data
+        banner = str(data.get("hook_banner") or "ARCHIVO AÉREO").strip()
+        titulo = str(data.get("short_title") or video_info["title"]).strip()[:58]
+        hook_desc = str(data.get("hook_descripcion") or video_info["title"]).strip()
+        claves = data.get("palabras_clave")
+        if not isinstance(claves, list):
+            claves = []
+        claves = [str(x).strip() for x in claves if str(x).strip()]
+
+        return {
+            "start_time": round(start, 2),
+            "end_time": round(end, 2),
+            "hook_banner": banner,
+            "short_title": titulo,
+            "hook_descripcion": hook_desc,
+            "palabras_clave": claves,
+        }
+    except Exception as e:
+        print(f"[Aviso] Respuesta de selección inválida ({e}). Usando respaldo determinista.")
+        return _seleccionar_clip_respaldo(video_info, transcripcion, rangos_usados)
 
 
 def cargar_fuente(size, bold=True):
@@ -643,7 +948,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 def renderizar_short(video_mp4, seleccion, transcripcion, salida_short="short_final.mp4"):
     start = seleccion["start_time"]
     end = seleccion["end_time"]
-    duracion = round(end - start, 2)
+    duracion = max(1.0, round(end - start, 2))
 
     generar_overlays_png(seleccion["hook_banner"])
     generar_subtitulos_ass(transcripcion, start, end, seleccion.get("palabras_clave", []))
