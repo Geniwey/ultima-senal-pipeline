@@ -14,6 +14,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 HISTORIAL_PATH = "shorts_historial.json"
+ULTIMO_SHORT_PATH = "ultimo_short.json"
 MAX_SHORTS_POR_VIDEO = 3
 GROQ_API_KEY = (os.environ.get("GROQ_API_KEY") or "").strip()
 GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
@@ -472,15 +473,7 @@ async def _generar_voz_tts(texto, salida_mp3, rate="+10%"):
     await com.save(salida_mp3)
 
 
-def construir_audio_trailer(narracion_cuerpo, narracion_cta, salida_wav="trailer_voz.wav"):
-    mp3_cuerpo = "voz_cuerpo_tmp.mp3"
-    mp3_cta = "voz_cta_tmp.mp3"
-    asyncio.run(_generar_voz_tts(narracion_cuerpo.strip(), mp3_cuerpo, rate="+10%"))
-    asyncio.run(_generar_voz_tts(narracion_cta.strip(), mp3_cta, rate="+8%"))
-
-    dur_cuerpo = _duracion_media(mp3_cuerpo)
-    pausa = 0.35
-
+def _concatenar_cuerpo_y_cta(mp3_cuerpo, mp3_cta, salida_wav, pausa=0.35):
     subprocess.run(
         [
             "ffmpeg", "-y",
@@ -499,9 +492,27 @@ def construir_audio_trailer(narracion_cuerpo, narracion_cta, salida_wav="trailer
         check=True,
         capture_output=True,
     )
-    dur_total = _duracion_media(salida_wav)
+    return round(_duracion_media(salida_wav), 2)
+
+
+def construir_audios_trailer(narracion_cuerpo, narracion_cta_yt, narracion_cta_tt):
+    mp3_cuerpo = "voz_cuerpo_tmp.mp3"
+    mp3_cta_yt = "voz_cta_yt_tmp.mp3"
+    mp3_cta_tt = "voz_cta_tt_tmp.mp3"
+    asyncio.run(_generar_voz_tts(narracion_cuerpo.strip(), mp3_cuerpo, rate="+10%"))
+    asyncio.run(_generar_voz_tts(narracion_cta_yt.strip(), mp3_cta_yt, rate="+8%"))
+    asyncio.run(_generar_voz_tts(narracion_cta_tt.strip(), mp3_cta_tt, rate="+8%"))
+
+    dur_cuerpo = _duracion_media(mp3_cuerpo)
+    pausa = 0.35
     cta_start = round(dur_cuerpo + pausa * 0.5, 2)
-    return salida_wav, round(dur_total, 2), cta_start
+
+    voz_yt = "trailer_voz_yt.wav"
+    voz_tt = "trailer_voz_tt.wav"
+    dur_yt = _concatenar_cuerpo_y_cta(mp3_cuerpo, mp3_cta_yt, voz_yt, pausa=pausa)
+    dur_tt = _concatenar_cuerpo_y_cta(mp3_cuerpo, mp3_cta_tt, voz_tt, pausa=pausa)
+
+    return voz_yt, dur_yt, cta_start, voz_tt, dur_tt, cta_start
 
 
 def crear_guion_trailer_puente(video_info, contexto_texto):
@@ -524,7 +535,7 @@ def crear_guion_trailer_puente(video_info, contexto_texto):
     }
     angulo = angulos.get(video_info["numero_clip"], angulos[1])
 
-    prompt = f"""Eres un director experto en retención de YouTube Shorts cuyo ÚNICO objetivo es convertir espectadores del Short en clics hacia el documental largo.
+    prompt = f"""Eres un director experto en retención de YouTube Shorts y TikTok cuyo ÚNICO objetivo es convertir espectadores en clics hacia el documental largo en YouTube.
 
 DOCUMENTAL LARGO: "{video_info['title']}"
 DATOS REALES DEL DOCUMENTAL (usa SOLO hechos presentes aquí, NO inventes nada):
@@ -538,19 +549,21 @@ REGLAS DE ORO ANTI-DESLIZAMIENTO (OBLIGATORIAS):
    - PRIMERA FRASE (0-3s): Golpe directo, paradoja brutal o dato escalofriante con cifra o detalle concreto del caso.
    - PROHIBIDO empezar con "La tripulación realizó", "En este vídeo", "El día...", "Hoy te cuento", "El vuelo despegó".
    - PROHIBIDO resolver el misterio, dar la causa final o contar el desenlace del vuelo. DEJA UN BUCLE ABIERTO INSOPORTABLE en la última frase (ej. "Pero cuando se acercaron a la cabina... nadie esperaba lo que vieron." o "Y lo que grabó la caja negra en los últimos segundos lo cambió todo.").
-2. "narracion_cta": EXACTAMENTE 1 frase corta y urgente (10-16 palabras) que empuje a pulsar el vídeo relacionado de YouTube Shorts que aparece abajo.
-   - Ejemplo válido: "Qué pasó realmente en esa cabina lo tienes completo en el vídeo relacionado de aquí abajo."
-   - NO digas "suscríbete" ni "ve al perfil del canal" (demasiada fricción). Solo apunta al VÍDEO RELACIONADO de abajo.
-3. "hook_banner": Titular intriga EN MAYÚSCULAS (máx 4 palabras y máx 24 caracteres). PROHIBIDO poner cosas genéricas como "MISTERIO EN EL CIELO". Debe mencionar el conflicto o una pregunta brutal (ej. "¿QUIÉN VOLABA EL 522?", "3 HORAS SIN PILOTOS", "UN ERROR INVISIBLE").
-4. "short_title": Título con curiosidad sin spoilers ni hashtags (máx 58 caracteres).
-5. "hook_descripcion": 2 frases cortas de intriga sin revelar el final.
-6. "palabras_clave": 6 palabras del guion para destacar en rojo.
-7. "escenas_en": 6 prompts cortos en inglés estilo fotografía documental realista de aviación comercial (solo para respaldo si falta vídeo fuente).
+2. "narracion_cta": EXACTAMENTE 1 frase corta y urgente (10-16 palabras) para YouTube Shorts apuntando al vídeo relacionado de abajo.
+   - Ejemplo: "Qué pasó realmente en esa cabina lo tienes completo en el vídeo relacionado de aquí abajo."
+3. "narracion_cta_tiktok": EXACTAMENTE 1 frase corta y urgente (10-16 palabras) para TikTok apuntando al link de la descripción y del perfil.
+   - Ejemplo: "El desenlace completo minuto a minuto lo tienes en el link de la descripción y en nuestro perfil."
+4. "hook_banner": Titular intriga EN MAYÚSCULAS (máx 4 palabras y máx 24 caracteres). PROHIBIDO poner cosas genéricas como "MISTERIO EN EL CIELO". Debe mencionar el conflicto o una pregunta brutal (ej. "¿QUIÉN VOLABA EL 522?", "3 HORAS SIN PILOTOS", "UN ERROR INVISIBLE").
+5. "short_title": Título con curiosidad sin spoilers ni hashtags (máx 58 caracteres).
+6. "hook_descripcion": 2 frases cortas de intriga sin revelar el final.
+7. "palabras_clave": 6 palabras del guion para destacar en rojo.
+8. "escenas_en": 6 prompts cortos en inglés estilo fotografía documental realista de aviación comercial (solo para respaldo si falta vídeo fuente).
 
 Responde ÚNICAMENTE con JSON válido:
 {{
   "narracion_cuerpo": "...",
   "narracion_cta": "...",
+  "narracion_cta_tiktok": "...",
   "hook_banner": "...",
   "short_title": "...",
   "hook_descripcion": "...",
@@ -560,6 +573,10 @@ Responde ÚNICAMENTE con JSON válido:
 
     data = _llamar_llm_json(prompt, temperature=0.55)
     if data and data.get("narracion_cuerpo") and data.get("narracion_cta"):
+        if not data.get("narracion_cta_tiktok"):
+            data["narracion_cta_tiktok"] = (
+                "El desenlace completo minuto a minuto lo tienes en el link de la descripción y en nuestro perfil."
+            )
         return data
 
     titulo_corto = video_info["title"].split(":")[0].strip()[:34]
@@ -584,6 +601,7 @@ Responde ÚNICAMENTE con JSON válido:
     return {
         "narracion_cuerpo": cuerpos.get(video_info["numero_clip"], cuerpos[1]),
         "narracion_cta": "El desenlace completo minuto a minuto lo tienes en el vídeo relacionado de aquí abajo.",
+        "narracion_cta_tiktok": "El desenlace completo minuto a minuto lo tienes en el link de la descripción y en nuestro perfil.",
         "hook_banner": banners.get(video_info["numero_clip"], "ARCHIVO SIN RESOLVER"),
         "short_title": f"{titulo_corto}: lo que no te contaron"[:58],
         "hook_descripcion": f"¿Qué ocurrió realmente en {titulo_corto}? Reconstrucción basada en la caja negra.",
@@ -609,7 +627,6 @@ def seleccionar_planos_dinamicos(video_mp4, dur_origen, dur_objetivo, numero_cli
     margen_fin = 5.0
     rango_util = max(10.0, dur_origen - margen_fin)
 
-    # Muestreamos 20 puntos repartidos evitando repetir exactamente la secuencia entre clips 1, 2 y 3
     offset_frac = ((numero_clip - 1) * 0.03) % 0.09
     candidatos = []
     for k in range(20):
@@ -632,7 +649,6 @@ def seleccionar_planos_dinamicos(video_mp4, dur_origen, dur_objetivo, numero_cli
                 pct_oscuro = sum(hist[:28]) / float(gris.width * gris.height)
                 firma = list(gris.resize((16, 9), Image.Resampling.BILINEAR).tobytes())
 
-                # Infografías matplotlib suelen tener fondo casi negro/azul plano (>58% píxeles muy oscuros)
                 if pct_oscuro > 0.58 or luma_std < 28.0:
                     continue
                 score = luma_std * 1.2 + sat_mean * 0.9 - abs(luma_mean - 105.0) * 0.35
@@ -655,7 +671,6 @@ def seleccionar_planos_dinamicos(video_mp4, dur_origen, dur_objetivo, numero_cli
             break
 
     if len(elegidos) < num_planos:
-        # Si hubo pocos distintos (vídeo corto o muy oscuro), completamos espaciados
         for k in range(num_planos):
             if len(elegidos) >= num_planos:
                 break
@@ -681,7 +696,7 @@ def generar_imagenes_autonomas(video_info, escenas_en, dur_total):
     if not imgs:
         raise RuntimeError("No se pudieron generar imágenes de respaldo.")
 
-    dur_cada = dur_total / len(imgs)
+    dur_cada = (dur_total + 1.0) / len(imgs)
     clips = []
     for idx, img_p in enumerate(imgs):
         clip_p = f"auto_raw_{idx}.mp4"
@@ -723,7 +738,7 @@ def cargar_fuente(size, bold=True):
     return ImageFont.load_default()
 
 
-def _ajustar_fuente_ancho(draw, texto, max_ancho, size_inicial, min_size=26):
+def _ajustar_fuente_ancho(draw, texto, max_ancho, size_inicial, min_size=22):
     size = size_inicial
     while size >= min_size:
         f = cargar_fuente(size, bold=True)
@@ -736,8 +751,18 @@ def _ajustar_fuente_ancho(draw, texto, max_ancho, size_inicial, min_size=26):
     return f, bb[2] - bb[0], bb[3] - bb[1]
 
 
+def _dibujar_barra_cta(ruta_salida, texto, relleno, borde, grosor, font_size):
+    img = Image.new("RGBA", (1080, 110), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    x0, x1 = (90, 990) if grosor >= 3 else (120, 960)
+    y0, y1 = (14, 94) if grosor >= 3 else (18, 90)
+    d.rounded_rectangle([x0, y0, x1, y1], radius=38, fill=relleno, outline=borde, width=grosor)
+    f, tw, th = _ajustar_fuente_ancho(d, texto, (x1 - x0) - 56, font_size, min_size=19)
+    d.text(((1080 - tw) // 2, y0 + ((y1 - y0) - th) // 2 - 2), texto, font=f, fill=(255, 255, 255, 255))
+    img.save(ruta_salida)
+
+
 def generar_overlays_png(hook_banner, numero_clip=1):
-    # Cabecera superior (zona segura móvil y=160..400)
     hud = Image.new("RGBA", (1080, 240), (0, 0, 0, 0))
     draw = ImageDraw.Draw(hud)
 
@@ -755,23 +780,13 @@ def generar_overlays_png(hook_banner, numero_clip=1):
     draw.text((tx, 110), texto_banner, font=f_hook, fill=(255, 255, 255, 255))
     hud.save("hud_top.png")
 
-    # Barra inferior discreta mientras dura el misterio (y=1420..1530, justo sobre UI de YouTube)
-    cta_n = Image.new("RGBA", (1080, 110), (0, 0, 0, 0))
-    dn = ImageDraw.Draw(cta_n)
-    dn.rounded_rectangle([120, 18, 960, 90], radius=36, fill=(14, 16, 22, 220), outline=(255, 255, 255, 95), width=2)
-    txt_n = "▼  CASO COMPLETO EN EL VÍDEO DE ABAJO"
-    fn, twn, thn = _ajustar_fuente_ancho(dn, txt_n, 780, 27, min_size=20)
-    dn.text(((1080 - twn) // 2, 18 + (72 - thn) // 2 - 2), txt_n, font=fn, fill=(240, 240, 245, 255))
-    cta_n.save("cta_normal.png")
+    # Overlays YouTube Shorts
+    _dibujar_barra_cta("cta_yt_normal.png", "▼  CASO COMPLETO EN EL VÍDEO DE ABAJO", (14, 16, 22, 220), (255, 255, 255, 95), 2, 27)
+    _dibujar_barra_cta("cta_yt_urgente.png", "▼  PULSA «VÍDEO RELACIONADO» AQUÍ ABAJO", (220, 30, 30, 248), (255, 255, 255, 235), 3, 29)
 
-    # Barra inferior ROJA urgente en los últimos segundos al sonar el CTA puente
-    cta_u = Image.new("RGBA", (1080, 110), (0, 0, 0, 0))
-    du = ImageDraw.Draw(cta_u)
-    du.rounded_rectangle([90, 14, 990, 94], radius=40, fill=(220, 30, 30, 248), outline=(255, 255, 255, 235), width=3)
-    txt_u = "▼  PULSA «VÍDEO RELACIONADO» AQUÍ ABAJO"
-    fu, twu, thu = _ajustar_fuente_ancho(du, txt_u, 840, 29, min_size=20)
-    du.text(((1080 - twu) // 2, 14 + (80 - thu) // 2 - 2), txt_u, font=fu, fill=(255, 255, 255, 255))
-    cta_u.save("cta_urgente.png")
+    # Overlays TikTok
+    _dibujar_barra_cta("cta_tt_normal.png", "▼  LINK AL DOCUMENTAL EN LA DESCRIPCIÓN", (14, 16, 22, 220), (255, 255, 255, 95), 2, 26)
+    _dibujar_barra_cta("cta_tt_urgente.png", "▼  LINK COMPLETO EN DESCRIPCIÓN Y PERFIL", (220, 30, 30, 248), (255, 255, 255, 235), 3, 28)
 
 
 def formato_tiempo_ass(segundos):
@@ -893,22 +908,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         f.write(cabecera + "\n".join(eventos) + "\n")
 
 
-def renderizar_short_trailer(
-    video_mp4,
-    timestamps_planos,
-    voz_wav,
-    duracion,
-    cta_start,
-    seleccion,
-    transcripcion,
-    numero_clip=1,
-    recortar_abajo=True,
-    salida_short="short_final.mp4",
-):
-    duracion = max(4.0, round(duracion, 2))
-    cta_start = max(1.0, min(duracion - 1.5, round(cta_start, 2)))
-
-    dur_clip = duracion / max(1, len(timestamps_planos))
+def renderizar_montage_base(video_mp4, timestamps_planos, dur_montage, recortar_abajo=True, salida="montage_vert.mp4"):
+    dur_clip = (dur_montage + 0.6) / max(1, len(timestamps_planos))
     dur_origen = _duracion_media(video_mp4)
     filtro_crop = "crop=iw:ih*0.80:0:0," if recortar_abajo else ""
 
@@ -941,22 +942,36 @@ def renderizar_short_trailer(
         for c in clips_vert:
             f.write(f"file '{c}'\n")
 
-    montage_mp4 = "montage_vert.mp4"
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "montage_concat.txt", "-c", "copy", montage_mp4],
+        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "montage_concat.txt", "-c", "copy", salida],
         check=True,
         capture_output=True,
     )
+    return salida
 
-    generar_overlays_png(seleccion["hook_banner"], numero_clip=numero_clip)
-    generar_subtitulos_ass(transcripcion, duracion, seleccion.get("palabras_clave", []))
+
+def renderizar_variante_short(
+    montage_mp4,
+    cta_normal_png,
+    cta_urgente_png,
+    voz_wav,
+    duracion,
+    cta_start,
+    transcripcion,
+    palabras_clave,
+    ruta_ass,
+    salida_short,
+):
+    duracion = max(4.0, round(duracion, 2))
+    cta_start = max(1.0, min(duracion - 1.5, round(cta_start, 2)))
+    generar_subtitulos_ass(transcripcion, duracion, palabras_clave, ruta_ass=ruta_ass)
 
     filtro_final = (
         f"[0:v][1:v]overlay=0:160[v1];"
         f"[v1]drawbox=x=0:y=1203:w='iw*(t/{duracion})':h=8:color=#E52525@0.95:t=fill[v2];"
         f"[v2][2:v]overlay=0:1420:enable='lt(t,{cta_start})'[v3];"
         f"[v3][3:v]overlay=0:1420:enable='gte(t,{cta_start})'[v4];"
-        f"[v4]ass=subtitulos.ass[vout];"
+        f"[v4]ass={ruta_ass}[vout];"
         f"[4:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
     )
 
@@ -965,8 +980,8 @@ def renderizar_short_trailer(
             "ffmpeg", "-y",
             "-i", montage_mp4,
             "-i", "hud_top.png",
-            "-i", "cta_normal.png",
-            "-i", "cta_urgente.png",
+            "-i", cta_normal_png,
+            "-i", cta_urgente_png,
             "-i", voz_wav,
             "-filter_complex", filtro_final,
             "-map", "[vout]",
@@ -1041,43 +1056,88 @@ def main():
             contexto_texto = texto_trans
 
     seleccion = crear_guion_trailer_puente(video_info, contexto_texto)
-    voz_wav, duracion, cta_start = construir_audio_trailer(
+    voz_yt, dur_yt, cta_start_yt, voz_tt, dur_tt, cta_start_tt = construir_audios_trailer(
         seleccion["narracion_cuerpo"],
         seleccion["narracion_cta"],
+        seleccion["narracion_cta_tiktok"],
     )
-    trans_trailer = transcribir_audio_groq(voz_wav)
+    trans_yt = transcribir_audio_groq(voz_yt)
+    trans_tt = transcribir_audio_groq(voz_tt)
+    dur_montage = max(dur_yt, dur_tt)
 
     if mp4_origen:
         dur_origen = _duracion_media(mp4_origen)
         timestamps = seleccionar_planos_dinamicos(
             mp4_origen,
             dur_origen,
-            duracion,
+            dur_montage,
             numero_clip=video_info["numero_clip"],
         )
         video_base = mp4_origen
         recortar_abajo = True
     else:
-        video_base = generar_imagenes_autonomas(video_info, seleccion.get("escenas_en"), duracion)
+        video_base = generar_imagenes_autonomas(video_info, seleccion.get("escenas_en"), dur_montage)
         dur_base = _duracion_media(video_base)
         n_imgs = max(4, min(6, len(seleccion.get("escenas_en") or [])))
         timestamps = [i * (dur_base / n_imgs) for i in range(n_imgs)]
         recortar_abajo = False
 
-    print(f"Short tráiler: {duracion}s (CTA rojo en {cta_start}s) | {seleccion['hook_banner']} | {seleccion['short_title']}")
-    short_mp4 = renderizar_short_trailer(
-        video_base,
-        timestamps,
-        voz_wav,
-        duracion,
-        cta_start,
-        seleccion,
-        trans_trailer,
-        numero_clip=video_info["numero_clip"],
-        recortar_abajo=recortar_abajo,
+    print(f"Short tráiler: YT {dur_yt}s / TikTok {dur_tt}s (CTA rojo en {cta_start_yt}s) | {seleccion['hook_banner']} | {seleccion['short_title']}")
+    montage_mp4 = renderizar_montage_base(video_base, timestamps, dur_montage, recortar_abajo=recortar_abajo)
+    generar_overlays_png(seleccion["hook_banner"], numero_clip=video_info["numero_clip"])
+
+    short_yt = renderizar_variante_short(
+        montage_mp4,
+        "cta_yt_normal.png",
+        "cta_yt_urgente.png",
+        voz_yt,
+        dur_yt,
+        cta_start_yt,
+        trans_yt,
+        seleccion.get("palabras_clave", []),
+        "subtitulos_yt.ass",
+        "short_final.mp4",
     )
-    short_id = subir_short_youtube(youtube, short_mp4, video_info, seleccion)
-    print(f"Short tráiler publicado correctamente: https://youtube.com/shorts/{short_id}")
+
+    short_tt = "short_final.mp4"
+    try:
+        short_tt = renderizar_variante_short(
+            montage_mp4,
+            "cta_tt_normal.png",
+            "cta_tt_urgente.png",
+            voz_tt,
+            dur_tt,
+            cta_start_tt,
+            trans_tt,
+            seleccion.get("palabras_clave", []),
+            "subtitulos_tt.ass",
+            "short_tiktok.mp4",
+        )
+    except Exception as e:
+        print(f"[Aviso] No se pudo renderizar variante TikTok ({e}); se usará short_final.mp4.")
+
+    short_id = subir_short_youtube(youtube, short_yt, video_info, seleccion)
+    print(f"Short tráiler publicado en YouTube: https://youtube.com/shorts/{short_id}")
+
+    with open(ULTIMO_SHORT_PATH, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "video_youtube": short_yt,
+                "video_tiktok": short_tt,
+                "short_id": short_id,
+                "source_video_id": video_info["id"],
+                "source_title": video_info["title"],
+                "source_url": f"https://youtu.be/{video_info['id']}",
+                "short_title": seleccion["short_title"],
+                "hook_banner": seleccion["hook_banner"],
+                "hook_descripcion": seleccion["hook_descripcion"],
+                "clip_number": video_info["numero_clip"],
+                "published_at": datetime.now(timezone.utc).isoformat(),
+            },
+            f,
+            ensure_ascii=False,
+            indent=2,
+        )
 
     historial["shorts_publicados"].append(
         {
@@ -1086,7 +1146,7 @@ def main():
             "source_title": video_info["title"],
             "clip_number": video_info["numero_clip"],
             "start_time": 0.0,
-            "end_time": duracion,
+            "end_time": dur_yt,
             "short_title": seleccion["short_title"],
             "mode": "trailer_puente",
             "published_at": datetime.now(timezone.utc).isoformat(),
