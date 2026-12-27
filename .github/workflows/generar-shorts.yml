@@ -68,3 +68,39 @@ jobs:
               git push
             fi
           fi
+
+      - name: Instalar Playwright para TikTok
+        if: success()
+        continue-on-error: true
+        env:
+          TIKTOK_COOKIES: ${{ secrets.TIKTOK_COOKIES }}
+        run: |
+          if [ -z "$TIKTOK_COOKIES" ]; then
+            echo "TIKTOK_COOKIES no configurado, se omite Playwright."
+            exit 0
+          fi
+          pip install playwright
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Subir copia del Short a TikTok con enlace en descripción
+        if: success()
+        continue-on-error: true
+        env:
+          TIKTOK_COOKIES: ${{ secrets.TIKTOK_COOKIES }}
+        run: |
+          if [ -z "$TIKTOK_COOKIES" ]; then
+            echo "TIKTOK_COOKIES no configurado, omitiendo subida a TikTok."
+            exit 0
+          fi
+          python subir_tiktok.py
+
+      - name: Subir capturas de diagnóstico de TikTok
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-debug
+          path: |
+            tiktok_debug*.png
+            ultimo_short.json
+          if-no-files-found: ignore
